@@ -9,7 +9,7 @@
     "check": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "lint": "prettier --check src tests web/index.html web/style.css web/app.js web/video.js web/carousel.js *.ts *.mjs"
+    "lint": "prettier --check src tests web/index.html web/style.css web/app.js web/video.js web/carousel.js web/calendar.js *.ts *.mjs"
   },
   "dependencies": {
     "alpinejs": "^3.17.6",

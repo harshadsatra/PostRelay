@@ -235,6 +235,34 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   if (action === "now") c.executionCtx.waitUntil(sweep(c.env));
   return c.json({ id });
 });
+// Move a post without rewriting its media, caption or mock scenario.
+// Bumping the revision invalidates any job already queued for the old time.
+app.patch("/api/posts/:id/schedule", async (c) => {
+  const body = await c.req
+    .json<{ due: number; revision: number }>()
+    .catch(() => null);
+  if (
+    !body ||
+    !Number.isSafeInteger(body.revision) ||
+    !Number.isSafeInteger(body.due) ||
+    body.due <= now() ||
+    body.due > 253402300799
+  )
+    return c.text("Choose a future date and time in IST.", 400);
+  const post = await c.env.DB.prepare(
+    `UPDATE posts SET scheduled_at=?, status='scheduled', revision=revision+1
+ WHERE id=? AND revision=? AND status IN ('draft','scheduled')
+ RETURNING id,revision,scheduled_at,status`,
+  )
+    .bind(body.due, c.req.param("id"), body.revision)
+    .first();
+  if (!post)
+    return c.text(
+      "This post changed or has started publishing. Check the updated calendar.",
+      409,
+    );
+  return c.json(post);
+});
 app.post("/api/posts/:id/retry", async (c) => {
   const job = await c.env.DB.prepare(
     "UPDATE posts SET status='scheduled',scheduled_at=?,error=NULL,revision=revision+1 WHERE id=? AND status='failed' RETURNING id,revision",

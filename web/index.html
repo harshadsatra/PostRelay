@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/video.js"></script>
     <script defer src="/carousel.js"></script>
+    <script defer src="/calendar.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/alpine.js"></script>
   </head>
@@ -24,12 +25,185 @@
               stroke-linejoin="round"
             /></svg
           >PostRelay</strong
-        ><span class="tag">Local mock</span
+        >
+        <div class="switch view-switch">
+          <button :aria-pressed="!calendarOpen" @click="calendarOpen=false">
+            Studio
+          </button>
+          <button
+            :aria-pressed="calendarOpen"
+            :disabled="busy"
+            @click="calendarOpen=true"
+          >
+            Calendar
+          </button>
+        </div>
+        <span class="tag">Local mock</span
         ><span class="account">@postrelay_demo</span>
       </div>
     </header>
-    <main>
-      <section>
+    <main :class="{planning:calendarOpen}">
+      <template x-if="calendarOpen">
+        <section
+          class="planner"
+          x-data="planner()"
+          aria-label="Publishing calendar"
+        >
+          <div class="heading month-bar">
+            <h1 x-text="label(month+'-01',{month:'long',year:'numeric'})"></h1>
+            <div>
+              <button @click="changeMonth(-1)" aria-label="Previous month">
+                ‹
+              </button>
+              <button @click="selected=today">Today</button>
+              <button @click="changeMonth(1)" aria-label="Next month">›</button>
+            </div>
+          </div>
+          <p>
+            India time (IST) ·
+            <span class="drag-hint"
+              >Drag a scheduled post to keep its time, or select it to change
+              the date and time.</span
+            ><span class="tap-hint"
+              >Tap a day to see its posts and reschedule.</span
+            >
+          </p>
+          <div class="draft-tray" x-show="drafts.length">
+            <b x-text="'Drafts ('+drafts.length+')'"></b>
+            <template x-for="p in drafts" :key="p.id">
+              <button
+                class="draft-item"
+                :draggable="movable(p)"
+                :disabled="!movable(p)"
+                @dragstart="begin($event,p)"
+                @dragend="end()"
+                @click="openTime(p)"
+                :title="title(p)"
+                x-text="title(p)"
+              ></button>
+            </template>
+          </div>
+          <div class="cal-message" role="status" x-show="notice">
+            <span x-text="notice"></span
+            ><button x-show="previous" @click="undoMove()">Undo</button>
+            <button
+              aria-label="Dismiss update"
+              @click="notice='';previous=null"
+            >
+              ×
+            </button>
+          </div>
+          <small x-show="editing"
+            >Finish editing the open post in Studio before moving it
+            here.</small
+          >
+          <div class="month-grid">
+            <template
+              x-for="name in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']"
+            >
+              <div class="weekday" x-text="name"></div>
+            </template>
+            <template x-for="day in days" :key="day.key">
+              <div
+                class="day"
+                :class="{outside:!day.key.startsWith(month),chosen:day.key===selected,hovering:day.key===over}"
+                :data-date="day.key"
+                @dragover.prevent="if(moving)over=day.key"
+                @drop.prevent="dropOn(day.key)"
+                @click="selected=day.key"
+              >
+                <button
+                  class="date-number"
+                  :aria-label="label(day.key)+' · '+day.events.length+' posts'"
+                  :aria-current="day.key===today?'date':null"
+                  x-text="day.number"
+                ></button>
+                <template x-for="p in day.events.slice(0,3)" :key="p.id">
+                  <button
+                    class="entry"
+                    :class="'state-'+p.status"
+                    :data-post="p.id"
+                    :draggable="movable(p)"
+                    @dragstart="begin($event,p)"
+                    @dragend="end()"
+                    @click.stop="selected=day.key;if(movable(p))openTime(p)"
+                    :title="hour(p)+' '+title(p)+' · '+p.status"
+                    :aria-label="hour(p)+' '+title(p)+' · '+p.status"
+                  >
+                    <time x-text="hour(p)"></time
+                    ><span x-text="title(p)"></span>
+                  </button>
+                </template>
+                <small
+                  class="extra"
+                  x-show="day.events.length>3"
+                  x-text="'+'+(day.events.length-3)+' more'"
+                ></small>
+                <small
+                  class="mobile-count"
+                  x-show="day.events.length"
+                  x-text="day.events.length"
+                ></small>
+              </div>
+            </template>
+          </div>
+          <div class="agenda">
+            <div class="heading">
+              <h2 x-text="label(selected)"></h2>
+              <small>IST</small>
+            </div>
+            <p x-show="!agenda[selected]">No posts on this day.</p>
+            <template x-for="p in agenda[selected]||[]" :key="p.id">
+              <div
+                class="line"
+                :draggable="movable(p)"
+                @dragstart="begin($event,p)"
+                @dragend="end()"
+              >
+                <time x-text="hour(p)"></time>
+                <div>
+                  <b x-text="title(p)"></b
+                  ><small x-text="p.status.replace('_',' ')"></small>
+                </div>
+                <button x-show="movable(p)" @click="openTime(p)">
+                  Reschedule
+                </button>
+              </div>
+            </template>
+          </div>
+          <dialog
+            x-ref="timeDialog"
+            aria-labelledby="time-title"
+            @cancel="if(saving)$event.preventDefault()"
+          >
+            <form @submit.prevent="submitTime()">
+              <h2
+                id="time-title"
+                x-text="target?.scheduled_at?'Reschedule post':'Schedule draft'"
+              ></h2>
+              <b x-text="target?title(target):''"></b>
+              <label
+                >Date and time (IST)<input
+                  type="datetime-local"
+                  x-model="when"
+                  required
+                  :disabled="saving"
+              /></label>
+              <small class="error" x-show="problem" x-text="problem"></small>
+              <div class="actions">
+                <button
+                  type="button"
+                  @click="$refs.timeDialog.close()"
+                  :disabled="saving"
+                >
+                  Cancel</button
+                ><button class="primary" :disabled="saving">Save time</button>
+              </div>
+            </form>
+          </dialog>
+        </section>
+      </template>
+      <section x-show="!calendarOpen">
         <h1
           x-text="story?(editing?'Edit Story':'New Story'):editing?'Edit post':'New post'"
         ></h1>
@@ -325,7 +499,7 @@
           </div>
         </form>
       </section>
-      <section>
+      <section x-show="!calendarOpen">
         <div class="heading">
           <h2>Posts <span x-text="posts.length"></span></h2>
           <small>India time (IST)</small>

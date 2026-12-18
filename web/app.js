@@ -90,6 +90,8 @@ document.addEventListener("alpine:init", () =>
           ? " · " + (this.file.size / 1000000).toFixed(2) + " MB"
           : "");
     },
+    calendarOpen: false,
+    loadVersion: 0,
     posts: [],
     editing: null,
     caption: "",
@@ -106,9 +108,11 @@ document.addEventListener("alpine:init", () =>
       setInterval(() => this.load(), 4000);
     },
     async load() {
+      const version = ++this.loadVersion;
       try {
         this.clock = Date.now() / 1000;
-        this.posts = await api();
+        const rows = await api();
+        if (version === this.loadVersion) this.posts = rows;
       } catch (e) {
         this.error = e.message;
       }

@@ -23,6 +23,14 @@ Choose a mock response before publishing.
 
 Use /api/activity for the last 100 state changes. No live integration exists. Keep this development server on loopback. Anyone with local access may read its data. Use test images only.
 
+## Calendar
+
+Switch between Studio and Calendar in the header. All dates use India time, regardless of the device timezone. Use the arrows to change months and Today to return. The calendar shows scheduled and processing posts, publication history and issues. Select a day to see its full agenda below the grid.
+
+Drag a scheduled post to another day to keep its IST time. Undo restores the previous time while it is still in the future. Click a scheduled entry or select Reschedule in the day agenda to change the time or move to any month. On small screens, tap the date and use its agenda. Drag a draft onto a date or select it from the draft tray and confirm its first publish time.
+
+All formats share the same scheduling controls. Finish an open Studio edit before moving that post. Processing, published and failed posts are read-only in Calendar. Retry confirmed failures in Studio. Keep the local server running for simulated publishing.
+
 ## Stories
 
 Choose Story and add one JPEG (up to 8 MB) or browser-playable MP4/MOV (up to 1 GB). The 9:16 preview fits the whole file. The account header is a preview overlay only. For a full frame use a vertical 9:16 source. Stories skip the feed caption. Video uploads support pause and resume.
