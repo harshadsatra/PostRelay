@@ -8,6 +8,7 @@
     <script defer src="/video.js"></script>
     <script defer src="/carousel.js"></script>
     <script defer src="/calendar.js"></script>
+    <script defer src="/bulk.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/alpine.js"></script>
   </head>
@@ -27,26 +28,287 @@
           >PostRelay</strong
         >
         <div class="switch view-switch">
-          <button :aria-pressed="!calendarOpen" @click="calendarOpen=false">
+          <button
+            :disabled="bulkBusy"
+            :aria-pressed="!calendarOpen&&!bulkOpen"
+            @click="calendarOpen=false;bulkOpen=false"
+          >
             Studio
           </button>
           <button
             :aria-pressed="calendarOpen"
-            :disabled="busy"
-            @click="calendarOpen=true"
+            :disabled="busy||bulkBusy"
+            @click="calendarStart=null;bulkOpen=false;calendarOpen=true"
           >
             Calendar
+          </button>
+          <button
+            :aria-pressed="bulkOpen"
+            :disabled="busy"
+            @click="calendarOpen=false;bulkOpen=true"
+          >
+            Bulk
           </button>
         </div>
         <span class="tag">Local mock</span
         ><span class="account">@postrelay_demo</span>
       </div>
     </header>
-    <main :class="{planning:calendarOpen}">
+    <main :class="{planning:calendarOpen||bulkOpen}">
+      <template x-if="bulkOpen">
+        <section class="bulk" aria-label="Bulk scheduler">
+          <h1>Bulk upload</h1>
+          <p>Review each post before scheduling. Publishing is simulated.</p>
+          <div class="cal-message" x-show="receipt" role="status">
+            <span
+              x-text="receipt?receipt.count+' scheduled · '+time(receipt.first)+' – '+time(receipt.last)+' IST':''"
+            ></span>
+            <button
+              @click="calendarStart=dateKey(receipt.first);bulkOpen=false;calendarOpen=true"
+            >
+              View calendar
+            </button>
+          </div>
+          <div class="batch-layout">
+            <aside>
+              <div :inert="bulkBusy||!!pending">
+                <h2>Posting slots</h2>
+                <small>India time (IST)</small>
+                <label
+                  >Start date<input
+                    type="date"
+                    :min="dateKey(clock)"
+                    x-model="startDay"
+                /></label>
+                <div class="week">
+                  <template
+                    x-for="(name,i) in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']"
+                  >
+                    <button
+                      :aria-label="name"
+                      :aria-pressed="weekdays.includes((i+1)%7)"
+                      @click="toggleDay((i+1)%7)"
+                      x-text="name.slice(0,2)"
+                    ></button>
+                  </template>
+                </div>
+                <template x-for="(t,i) in times" :key="i">
+                  <div class="slot">
+                    <input
+                      type="time"
+                      :aria-label="'Slot '+(i+1)"
+                      x-model="times[i]"
+                    /><button
+                      :disabled="times.length===1"
+                      :aria-label="'Remove slot '+(i+1)"
+                      @click="times.splice(i,1)"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </template>
+                <button
+                  class="link"
+                  :disabled="times.length>=12"
+                  @click="times.push('')"
+                >
+                  + Add time
+                </button>
+                <small
+                  >Posts fill these slots in order. Past and occupied slots are
+                  skipped.</small
+                >
+                <label
+                  >Mock response<select x-model="batchScenario">
+                    <option value="success">Success</option>
+                    <option value="reject">Reject first attempt</option>
+                    <option value="timeout">Lost response</option>
+                  </select></label
+                >
+              </div>
+            </aside>
+            <div class="review">
+              <div :inert="bulkBusy||!!pending">
+                <div class="heading">
+                  <h2>Media</h2>
+                  <select aria-label="Import files as" x-model="batchMode">
+                    <option value="feed">Photos &amp; Reels</option>
+                    <option value="story">Stories</option>
+                  </select>
+                </div>
+                <label
+                  class="drop"
+                  @dragover.prevent
+                  @drop.prevent="bulkFiles($event.dataTransfer.files)"
+                >
+                  <input
+                    type="file"
+                    aria-label="Add batch files"
+                    multiple
+                    accept="image/jpeg,video/mp4,video/quicktime,.mov,.mp4"
+                    @change="bulkFiles($event.target.files);$event.target.value=''"
+                  />
+                  <div>
+                    <b>Drop files here or <u>browse</u></b
+                    ><small>JPEG, MP4 or MOV · Up to 50 posts</small>
+                  </div>
+                </label>
+                <p x-show="!rows.length">
+                  Each file starts as one post. Select 2–10 files to combine
+                  them into a carousel.
+                </p>
+                <div class="heading batch-tools" x-show="rows.length">
+                  <b x-text="rows.length+(rows.length===1?' post':' posts')"></b
+                  ><button
+                    class="link"
+                    :disabled="marked<2||marked>10"
+                    @click="groupSelected()"
+                  >
+                    Group as carousel
+                  </button>
+                  <button @click="clearBatch()">Clear</button>
+                </div>
+                <template x-for="(row,i) in rows" :key="row.key">
+                  <div class="batch-row">
+                    <div class="heading">
+                      <label class="mark"
+                        ><input
+                          x-show="row.media.length===1"
+                          type="checkbox"
+                          x-model="row.selected"
+                          :aria-label="'Select post '+(i+1)" /><span
+                          x-text="'#'+(i+1)"
+                        ></span
+                      ></label>
+                      <time
+                        x-text="proposed[i]?time(proposed[i])+' IST':'Check slots'"
+                      ></time>
+                      <div class="order">
+                        <button
+                          aria-label="Move earlier"
+                          :disabled="i===0"
+                          @click="reorder(rows,i,-1)"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          aria-label="Move later"
+                          :disabled="i===rows.length-1"
+                          @click="reorder(rows,i,1)"
+                        >
+                          ↓
+                        </button>
+                        <button aria-label="Remove post" @click="removeRow(i)">
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                    <div class="batch-content">
+                      <div class="assets" :class="{many:row.media.length>1}">
+                        <template x-for="(m,n) in row.media" :key="m.key">
+                          <div>
+                            <template x-if="m.video"
+                              ><video
+                                controls
+                                playsinline
+                                preload="metadata"
+                                :src="m.src"
+                              ></video
+                            ></template>
+                            <template x-if="!m.video"
+                              ><img :src="m.src" :alt="m.file.name"
+                            /></template>
+                            <small
+                              :title="m.file.name"
+                              x-text="m.file.name"
+                            ></small>
+                            <div class="slide-sort" x-show="row.media.length>1">
+                              <button
+                                :disabled="!n"
+                                aria-label="Previous position"
+                                @click="reorder(row.media,n,-1)"
+                              >
+                                ←
+                              </button>
+                              <span x-text="n+1"></span>
+                              <button
+                                :disabled="n===row.media.length-1"
+                                aria-label="Next position"
+                                @click="reorder(row.media,n,1)"
+                              >
+                                →
+                              </button>
+                            </div>
+                            <progress
+                              x-show="m.progress>0"
+                              max="100"
+                              :value="m.progress"
+                            ></progress>
+                          </div>
+                        </template>
+                      </div>
+                      <div>
+                        <template x-if="row.media.length===1">
+                          <select
+                            :aria-label="'Format '+(i+1)"
+                            :value="row.story?'story':'feed'"
+                            @change="row.story=$event.target.value==='story'"
+                          >
+                            <option
+                              value="feed"
+                              x-text="row.media[0].video?'Reel':'Photo'"
+                            ></option>
+                            <option
+                              value="story"
+                              x-text="row.media[0].video?'Video Story':'Photo Story'"
+                            ></option></select
+                        ></template>
+                        <div class="heading" x-show="row.media.length>1">
+                          <b>Carousel</b
+                          ><button @click="splitRow(i)">Split</button>
+                        </div>
+                        <textarea
+                          x-show="!row.story"
+                          :aria-label="'Caption '+(i+1)"
+                          rows="2"
+                          maxlength="2200"
+                          placeholder="Write a caption…"
+                          x-model="row.caption"
+                        ></textarea>
+                        <small x-show="row.story"
+                          >Story · No feed caption</small
+                        >
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+              <div class="batch-confirm" x-show="rows.length">
+                <div>
+                  <b
+                    x-text="proposed.length?proposed.length+(proposed.length===1?' slot assigned':' slots assigned'):'Choose valid future slots'"
+                  ></b>
+                  <small aria-live="polite" x-text="batchProgress"></small>
+                </div>
+                <button x-show="batchControl" @click="batchControl.abort()">
+                  Pause
+                </button>
+                <button
+                  class="primary"
+                  :disabled="bulkBusy||!proposed.length"
+                  @click="scheduleBatch()"
+                  x-text="pending?'Confirm batch':bulkBusy?'Uploading…':'Schedule all'"
+                ></button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </template>
       <template x-if="calendarOpen">
         <section
           class="planner"
           x-data="planner()"
+          x-init="if(calendarStart)selected=calendarStart"
           aria-label="Publishing calendar"
         >
           <div class="heading month-bar">
@@ -203,7 +465,7 @@
           </dialog>
         </section>
       </template>
-      <section x-show="!calendarOpen">
+      <section x-show="!calendarOpen&&!bulkOpen">
         <h1
           x-text="story?(editing?'Edit Story':'New Story'):editing?'Edit post':'New post'"
         ></h1>
@@ -499,7 +761,7 @@
           </div>
         </form>
       </section>
-      <section x-show="!calendarOpen">
+      <section x-show="!calendarOpen&&!bulkOpen">
         <div class="heading">
           <h2>Posts <span x-text="posts.length"></span></h2>
           <small>India time (IST)</small>

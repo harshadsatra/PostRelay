@@ -23,6 +23,16 @@ Choose a mock response before publishing.
 
 Use /api/activity for the last 100 state changes. No live integration exists. Keep this development server on loopback. Anyone with local access may read its data. Use test images only.
 
+## Bulk uploads
+
+Open Bulk and choose a start date, weekdays and up to 12 daily times. The initial schedule uses 09:00, 13:00 and 18:00 IST every day. Past times, duplicate times and minutes already occupied by a scheduled, processing or published post are skipped. This applies to bulk assignments. Individual manual scheduling is unchanged.
+
+Drop files to create up to 50 posts per batch. Choose Photos & Reels or Stories before dropping files, or change individual formats afterwards. Select 2–10 files to group them into a carousel. Use the arrows to reorder posts or carousel slides. Check captions, proposed times and the shared mock response before selecting Schedule all.
+
+Keep the page open until the confirmation appears. Pause interrupts the current transfer. Submit again to reuse completed uploads. Reloading loses the unsaved queue, captions and slot settings. Selecting the same videos in the same browser can resume matching multipart uploads for up to 24 hours.
+
+The scheduler saves the whole batch in one database transaction. If a slot passes or is taken during upload, review the refreshed times and resubmit. If confirmation is interrupted, use Confirm batch to retry the same request without adding duplicate posts. Once saved, view and move individual posts in Calendar.
+
 ## Calendar
 
 Switch between Studio and Calendar in the header. All dates use India time, regardless of the device timezone. Use the arrows to change months and Today to return. The calendar shows scheduled and processing posts, publication history and issues. Select a day to see its full agenda below the grid.

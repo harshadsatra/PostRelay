@@ -1,3 +1,4 @@
+import bulk from "./bulk";
 import { parseSlides, saveCarousel, cleanupSlides } from "./carousel";
 import uploads from "./uploads";
 import { Hono } from "hono";
@@ -64,15 +65,16 @@ async function jpeg(file: Blob, story = false) {
   return bytes;
 }
 app.post("/api/photos", bodyLimit({ maxSize: 8388608 }), async (c) => {
-  const bytes = await jpeg(await c.req.blob());
+  const story = c.req.query("format") === "story";
+  const bytes = await jpeg(await c.req.blob(), story);
   if (typeof bytes === "string") return c.text(bytes, 400);
   const id = crypto.randomUUID();
   await c.env.MEDIA.put(id, bytes);
   try {
     await c.env.DB.prepare(
-      "INSERT INTO uploads(id,handle,bytes,mime,expires,state) VALUES(?,'',?,'image/jpeg',unixepoch()+86400,'ready')",
+      "INSERT INTO uploads(id,handle,bytes,mime,expires,state,story_only) VALUES(?,'',?,'image/jpeg',unixepoch()+86400,'ready',?)",
     )
-      .bind(id, bytes.length)
+      .bind(id, bytes.length, Number(story))
       .run();
   } catch (e) {
     await c.env.MEDIA.delete(id);
@@ -80,6 +82,7 @@ app.post("/api/photos", bodyLimit({ maxSize: 8388608 }), async (c) => {
   }
   return c.json({ id });
 });
+app.route("/api/bulk", bulk);
 app.route("/api/uploads", uploads);
 app.get("/api/media/:id", async (c) => {
   const id = c.req.param("id");

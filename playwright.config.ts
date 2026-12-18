@@ -2,16 +2,19 @@ import { defineConfig } from "@playwright/test";
 const state = ".wrangler/test-" + Date.now();
 export default defineConfig({
   testMatch: "**/*.e2e.ts",
-  timeout: 45000,
+  workers: 2,
+  expect: { timeout: 12000 },
+  timeout: 60000,
   // The calendar creates every media type. Run it after the single-format
   // checks so their local queues contain only the fixtures they created.
   projects: [
-    { name: "studio", testIgnore: "**/calendar.e2e.ts" },
+    { name: "studio", testIgnore: ["**/calendar.e2e.ts", "**/bulk.e2e.ts"] },
     {
       name: "calendar",
       testMatch: "**/calendar.e2e.ts",
       dependencies: ["studio"],
     },
+    { name: "bulk", testMatch: "**/bulk.e2e.ts", dependencies: ["calendar"] },
   ],
   use: { baseURL: "http://127.0.0.1:8799", channel: "chrome" },
   webServer: {

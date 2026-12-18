@@ -43,7 +43,7 @@ export function saveCarousel(
   const available = `NOT EXISTS (
  SELECT 1 FROM json_each(?1) AS slide
  WHERE NOT EXISTS (SELECT 1 FROM uploads u WHERE u.id=slide.value->>'id'
- AND u.state='ready' AND u.expires>unixepoch()
+ AND u.story_only=0 AND u.state='ready' AND u.expires>unixepoch()
  AND (u.mime!='image/jpeg')=(slide.value->>'video'))
  AND NOT EXISTS (SELECT 1 FROM posts p,json_each(p.slides) old
  WHERE p.id=?2 AND old.value=slide.value))`;

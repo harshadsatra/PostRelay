@@ -6,6 +6,22 @@ async function api(path = "", options) {
 document.addEventListener("alpine:init", () =>
   Alpine.data("studio", () => ({
     ...carouselComposer(),
+    ...bulkStudio(),
+    get proposed() {
+      if (this.frozen.length) return this.frozen;
+      if (this.pending) return this.pending.rows.map((r) => r.due);
+      return availableSlots(
+        this.startDay,
+        this.weekdays,
+        this.times,
+        this.rows.length,
+        this.posts,
+        this.clock,
+      );
+    },
+    get marked() {
+      return this.rows.filter((r) => r.selected).length;
+    },
     get current() {
       return this.slides[this.active];
     },
@@ -91,6 +107,7 @@ document.addEventListener("alpine:init", () =>
           : "");
     },
     calendarOpen: false,
+    calendarStart: null,
     loadVersion: 0,
     posts: [],
     editing: null,
