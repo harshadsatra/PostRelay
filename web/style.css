@@ -324,3 +324,120 @@ progress {
   width: 100%;
   accent-color: #2354cf;
 }
+.deck {
+  min-width: 0;
+}
+.deck .heading button {
+  color: #2354cf;
+}
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  background: #152943;
+  border-radius: 12px;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.stage img,
+.stage video {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+.stage button,
+.stage span,
+.strip span {
+  position: absolute;
+  background: #14263cdb;
+  color: white;
+  line-height: 1;
+}
+.stage button {
+  top: 44%;
+  font-size: 26px;
+  border-radius: 50%;
+  padding: 4px;
+  width: 36px;
+  height: 36px;
+}
+.stage button:first-of-type {
+  left: 8px;
+}
+.stage button:last-of-type {
+  right: 8px;
+}
+.stage button:disabled {
+  visibility: hidden;
+}
+.stage span {
+  top: 12px;
+  right: 12px;
+  padding: 6px 10px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+.strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 10px 0;
+}
+.strip button {
+  position: relative;
+  padding: 2px;
+  flex: none;
+  width: 68px;
+  height: 76px;
+  border: 2px solid transparent;
+  cursor: grab;
+}
+.strip button[aria-pressed="true"] {
+  border-color: #2354cf;
+}
+.strip img,
+.strip video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 5px;
+  pointer-events: none;
+}
+.strip span {
+  bottom: 5px;
+  left: 5px;
+  border-radius: 4px;
+  padding: 4px;
+  font-size: 12px;
+  pointer-events: none;
+}
+.tools,
+.mini > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tools button:last-child {
+  color: #a33020;
+}
+.mini {
+  flex: none;
+  width: 38%;
+  touch-action: pan-y;
+}
+.mini img,
+.mini video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: #152943;
+}
+.mini button {
+  margin: 0;
+  font-size: 20px;
+}

@@ -1,3 +1,4 @@
+import { parseSlides, saveCarousel, cleanupSlides } from "./carousel";
 import uploads from "./uploads";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -34,8 +35,8 @@ app.get("/api/posts", async (c) =>
     (
       await c.env.DB.prepare(
         "SELECT * FROM posts ORDER BY created_at DESC,rowid DESC",
-      ).all()
-    ).results,
+      ).all<{ slides: string }>()
+    ).results.map((row) => ({ ...row, slides: JSON.parse(row.slides) })),
   ),
 );
 app.get("/api/activity", async (c) =>
@@ -48,6 +49,37 @@ app.get("/api/activity", async (c) =>
   ),
 );
 
+async function jpeg(file: Blob) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  try {
+    const { width, height, type } = imageSize(bytes);
+    if (type !== "jpg" || bytes.at(-2) !== 255 || bytes.at(-1) !== 217)
+      throw Error();
+    if (width / height < 0.8 || width / height > 1.91)
+      return "Use an aspect ratio between 4:5 and 1.91:1";
+  } catch {
+    return "Invalid JPEG image";
+  }
+
+  return bytes;
+}
+app.post("/api/photos", bodyLimit({ maxSize: 8388608 }), async (c) => {
+  const bytes = await jpeg(await c.req.blob());
+  if (typeof bytes === "string") return c.text(bytes, 400);
+  const id = crypto.randomUUID();
+  await c.env.MEDIA.put(id, bytes);
+  try {
+    await c.env.DB.prepare(
+      "INSERT INTO uploads(id,handle,bytes,mime,expires,state) VALUES(?,'',?,'image/jpeg',unixepoch()+86400,'ready')",
+    )
+      .bind(id, bytes.length)
+      .run();
+  } catch (e) {
+    await c.env.MEDIA.delete(id);
+    throw e;
+  }
+  return c.json({ id });
+});
 app.route("/api/uploads", uploads);
 app.get("/api/media/:id", async (c) => {
   const id = c.req.param("id");
@@ -110,7 +142,26 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   const upload = String(form.get("upload") ?? "");
   const id = existing || upload || crypto.randomUUID();
   const db = c.env.DB;
-  if (existing) {
+  if (form.has("slides")) {
+    const slides = parseSlides(String(form.get("slides")));
+    if (!slides || upload || form.has("image"))
+      return c.text("Choose 2 to 10 distinct slides", 400);
+    const row = await saveCarousel(db, {
+      id,
+      revision: existing ? String(form.get("revision")) : null,
+      caption,
+      scenario,
+      status,
+      due,
+      slides,
+    });
+    if (!row)
+      return c.text(
+        "Post changed or a slide expired. Reload and select the media again.",
+        409,
+      );
+    if (existing) c.executionCtx.waitUntil(cleanupSlides(c.env));
+  } else if (existing) {
     const row = await db
       .prepare(
         "UPDATE posts SET caption=?,scenario=?,status=?,scheduled_at=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('draft','scheduled') RETURNING id",
@@ -121,7 +172,7 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   } else if (upload) {
     const row = await db
       .prepare(
-        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) SELECT id,'reel',?,?,?,?,? FROM uploads WHERE id=? AND state='ready' AND expires>unixepoch() RETURNING id",
+        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) SELECT id,'reel',?,?,?,?,? FROM uploads WHERE mime!='image/jpeg' AND id=? AND state='ready' AND expires>unixepoch() RETURNING id",
       )
       .bind(caption, scenario, status, due, now(), upload)
       .first();
@@ -131,16 +182,8 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
     const file = form.get("image");
     if (!(file instanceof File) || file.size > 8 * 1024 * 1024)
       return c.text("Select a JPEG up to 8 MB", 400);
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    try {
-      const { width, height, type } = imageSize(bytes);
-      if (type !== "jpg" || bytes.at(-2) !== 255 || bytes.at(-1) !== 217)
-        throw Error();
-      if (width / height < 0.8 || width / height > 1.91)
-        return c.text("Use an aspect ratio between 4:5 and 1.91:1", 400);
-    } catch {
-      return c.text("Invalid JPEG image", 400);
-    }
+    const bytes = await jpeg(file);
+    if (typeof bytes === "string") return c.text(bytes, 400);
     await c.env.MEDIA.put(id, bytes);
     try {
       await db
@@ -175,6 +218,7 @@ app.delete("/api/posts/:id", async (c) => {
     .first<Job>();
   if (!row) return c.text("Post changed", 409);
   await c.env.MEDIA.delete(row.id);
+  c.executionCtx.waitUntil(cleanupSlides(c.env));
   return c.json(row);
 });
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));

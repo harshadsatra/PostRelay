@@ -1,3 +1,4 @@
+import { cleanupSlides, parseSlides } from "./carousel";
 import { discard } from "./uploads";
 export type Job = { id: string; revision: number };
 export type Env = {
@@ -35,6 +36,7 @@ export async function sweep(env: Env) {
     )
     .bind(now())
     .run();
+  await cleanupSlides(env);
   const stale = await db
     .prepare("SELECT id FROM uploads WHERE expires<=unixepoch() LIMIT 5")
     .all<{ id: string }>();
@@ -49,12 +51,12 @@ export async function sweep(env: Env) {
     await env.JOBS.sendBatch(due.results.map((body) => ({ body })));
   const expired = await db
     .prepare(
-      "SELECT id FROM posts WHERE status='published' AND delete_after<=? LIMIT 10",
+      "SELECT id,slides FROM posts WHERE status='published' AND delete_after<=? LIMIT 10",
     )
     .bind(now())
-    .all<{ id: string }>();
-  for (const { id } of expired.results) {
-    await env.MEDIA.delete(id);
+    .all<{ id: string; slides: string }>();
+  for (const { id, slides } of expired.results) {
+    await env.MEDIA.delete(parseSlides(slides)?.map((s) => s.id) ?? [id]);
     await db
       .prepare("UPDATE posts SET delete_after=NULL WHERE id=?")
       .bind(id)
@@ -62,28 +64,56 @@ export async function sweep(env: Env) {
   }
 }
 export async function publish(env: Env, { id, revision }: Job) {
-  const video = await env.DB.prepare(
-    "UPDATE posts SET status='processing', attempts=attempts+1, poll_at=unixepoch()+5,container_id=COALESCE(container_id,?) WHERE id=? AND revision=? AND status='scheduled' AND kind='reel' AND scheduled_at<=unixepoch() RETURNING id",
+  const processing = await env.DB.prepare(
+    "UPDATE posts SET status='processing', attempts=attempts+1, poll_at=unixepoch()+5,container_id=CASE WHEN kind='reel' THEN COALESCE(container_id,?) ELSE container_id END WHERE id=? AND revision=? AND status='scheduled' AND kind IN ('reel','carousel') AND scheduled_at<=unixepoch() RETURNING id",
   )
     .bind("mock-reel-" + id, id, revision)
     .first();
-  if (video) {
+  if (processing) {
     await env.JOBS.send({ id, revision }, { delaySeconds: 6 });
     return;
   }
   const post = await env.DB.prepare(
     `UPDATE posts SET status='processing',attempts=attempts+(kind='image'), poll_at=NULL,
- lease_until=?,container_id=COALESCE(container_id,?) WHERE id=? AND revision=? AND ((kind='image' AND status='scheduled' AND scheduled_at<=?) OR (kind='reel' AND status='processing' AND poll_at<=unixepoch())) RETURNING scenario,attempts`,
+ lease_until=? WHERE id=? AND revision=? AND ((kind='image' AND status='scheduled' AND scheduled_at<=?) OR (kind IN ('reel','carousel') AND status='processing' AND poll_at<=unixepoch())) RETURNING scenario,attempts,slides,kind`,
   )
-    .bind(now() + 120, "mock-container-" + id, id, revision, now())
-    .first<{ scenario: string; attempts: number }>();
+    .bind(now() + 120, id, revision, now())
+    .first<{
+      scenario: string;
+      attempts: number;
+      slides: string;
+      kind: string;
+    }>();
   if (!post) return;
-  const result = (await env.MEDIA.head(id))
-    ? mockPublish(id, post.scenario, post.attempts)
-    : { status: "failed", error: "Media missing", media: null };
+  const slides = parseSlides(post.slides);
+  if (post.kind === "carousel" && !slides) throw Error("Invalid carousel data");
+  const keys = slides?.map((s) => s.id) ?? [id];
+  const rejectedIndex = Math.max(0, slides?.findIndex((s) => s.video) ?? 0);
+  let error = "";
+  for (const [i, key] of keys.entries()) {
+    if (!(await env.MEDIA.head(key))) {
+      error = slides ? "Slide " + (i + 1) + " is missing" : "Media missing";
+      break;
+    }
+    if (
+      slides &&
+      post.scenario === "reject" &&
+      post.attempts === 1 &&
+      i === rejectedIndex
+    ) {
+      error =
+        "Mock Instagram rejected slide " +
+        (i + 1) +
+        ". Retry to simulate recovery.";
+      break;
+    }
+  }
+  const result = error
+    ? { status: "failed", error, media: null }
+    : mockPublish(id, post.scenario, post.attempts);
   const at = result.media ? now() : null;
   await env.DB.prepare(
-    `UPDATE posts SET status=?,error=?,ig_media_id=?,published_at=?,delete_after=?,lease_until=NULL WHERE id=? AND revision=? AND status='processing'`,
+    `UPDATE posts SET status=?,error=?,ig_media_id=?,published_at=?,delete_after=?,container_id=COALESCE(container_id,?),lease_until=NULL WHERE id=? AND revision=? AND status='processing'`,
   )
     .bind(
       result.status,
@@ -91,6 +121,7 @@ export async function publish(env: Env, { id, revision }: Job) {
       result.media,
       at,
       at ? at + 604800 : null,
+      error ? null : "mock-container-" + id,
       id,
       revision,
     )

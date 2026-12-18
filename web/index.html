@@ -6,6 +6,7 @@
     <title>PostRelay · Studio</title>
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/video.js"></script>
+    <script defer src="/carousel.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/alpine.js"></script>
   </head>
@@ -31,6 +32,132 @@
       <section>
         <h1 x-text="editing?'Edit post':'New post'"></h1>
         <form @submit.prevent="save($event.submitter.value)" x-ref="form">
+          <div class="switch" x-show="!editing" :inert="busy">
+            <button
+              type="button"
+              :aria-pressed="!carousel"
+              @click="if(carousel&&(!slides.length||confirm('Clear the carousel selection?'))) {clearSlides();clearMedia()}"
+            >
+              Photo or Reel
+            </button>
+            <button
+              type="button"
+              :aria-pressed="carousel"
+              @click="if(!carousel)startCarousel()"
+            >
+              Carousel
+            </button>
+          </div>
+          <div
+            x-show="carousel"
+            class="deck"
+            @dragover.prevent
+            @drop.prevent="if($event.dataTransfer.files.length)pick($event.dataTransfer.files)"
+          >
+            <div class="heading">
+              <b x-text="'Carousel · '+slides.length+' / 10'"></b>
+              <button
+                type="button"
+                x-show="slides.length"
+                :disabled="busy||slides.length>=10"
+                @click="$refs.picker.click()"
+              >
+                + Add media
+              </button>
+            </div>
+            <small x-show="!slides.length"
+              >Choose 2–10 photos or videos. The first slide is the
+              cover.</small
+            >
+            <template x-if="carousel&&slides.length">
+              <div>
+                <div
+                  class="stage"
+                  tabindex="0"
+                  aria-label="Carousel preview"
+                  @keydown.left.prevent="select(active-1)"
+                  @keydown.right.prevent="select(active+1)"
+                  @touchstart.passive="touch=$event.touches[0]"
+                  @touchend.passive="swipe($event)"
+                >
+                  <template x-if="current&&!current.video"
+                    ><img :src="current.src" :alt="'Slide '+(active+1)"
+                  /></template>
+                  <template x-if="current&&current.video"
+                    ><video playsinline controls :src="current.src"></video
+                  ></template>
+                  <button
+                    type="button"
+                    aria-label="Previous slide"
+                    :disabled="active===0"
+                    @click="select(active-1)"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next slide"
+                    :disabled="active===slides.length-1"
+                    @click="select(active+1)"
+                  >
+                    ›
+                  </button>
+                  <span
+                    aria-live="polite"
+                    x-text="(active+1)+' / '+slides.length"
+                  ></span>
+                </div>
+                <div class="strip" x-ref="strip">
+                  <template x-for="(s,i) in slides" :key="s.key">
+                    <button
+                      type="button"
+                      :aria-pressed="i===active"
+                      :aria-label="'Slide '+(i+1)+(s.video?', video':', photo')"
+                      :draggable="!busy"
+                      @click="select(i)"
+                      @dragstart="dragIndex=i;$event.dataTransfer.setData('text/plain',String(i))"
+                      @dragend="dragIndex=null"
+                      @dragover.prevent
+                      @drop.prevent="move(dragIndex,i)"
+                    >
+                      <template x-if="s.video"
+                        ><video
+                          preload="metadata"
+                          muted
+                          playsinline
+                          :src="s.src"
+                        ></video
+                      ></template>
+                      <template x-if="!s.video"
+                        ><img :src="s.src" alt=""
+                      /></template>
+                      <span x-text="(i+1)+(s.video?' ▶':'')"></span>
+                    </button>
+                  </template>
+                </div>
+                <small>Drag to reorder. Slide 1 is the cover.</small>
+                <div class="tools">
+                  <button
+                    type="button"
+                    :disabled="busy||!active"
+                    @click="move(active,active-1)"
+                  >
+                    ← Earlier
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="busy||active===slides.length-1"
+                    @click="move(active,active+1)"
+                  >
+                    Later →
+                  </button>
+                  <button type="button" :disabled="busy" @click="removeSlide()">
+                    Remove
+                  </button>
+                </div>
+              </div>
+            </template>
+          </div>
           <div x-show="video">
             <video
               controls
@@ -48,17 +175,18 @@
             ></button>
           </div>
           <label
-            x-show="!video"
+            x-show="!video&&!slides.length"
             class="drop"
             @dragover.prevent
-            @drop.prevent="!editing && choose($event.dataTransfer.files[0])"
+            @drop.prevent="pick($event.dataTransfer.files)"
           >
             <input
               type="file"
+              multiple
               x-ref="picker"
               accept="image/jpeg,video/mp4,video/quicktime,.mov,.mp4"
-              :disabled="!!editing"
-              @change="choose($event.target.files[0])"
+              :disabled="busy||!!editing&&!carousel"
+              @change="pick($event.target.files)"
               aria-label="Upload JPEG, MP4 or MOV"
             />
             <div x-show="!preview">
@@ -92,7 +220,7 @@
                 <circle cx="116" cy="71" r="16" fill="#152943" />
                 <path d="M108 71h16m-8-8v16" stroke="white" stroke-width="3" />
               </svg>
-              <b>Drop a photo or video, or <u>browse</u></b
+              <b>Drop photos or videos, or <u>browse</u></b
               ><small>JPEG up to 8 MB · MP4 or MOV up to 1 GB</small>
             </div>
             <img
@@ -132,10 +260,13 @@
               <option value="timeout">Lost response</option>
             </select></label
           >
-          <div x-show="controller||sessionId" aria-live="polite">
+          <div
+            x-show="controller||sessionId||carousel&&slides.some(s=>s.sessionId)"
+            aria-live="polite"
+          >
             <progress max="100" :value="progress"></progress>
             <small
-              x-text="controller?'Uploading Reel · '+progress+'%':busy?'Saving…':'Upload saved locally. Submit again to resume.'"
+              x-text="controller?(carousel?uploadLabel:'Uploading Reel')+' · '+progress+'%':busy?'Saving…':'Upload saved locally. Submit again to resume.'"
             ></small>
             <button
               type="button"
@@ -146,7 +277,11 @@
             </button>
           </div>
           <div class="actions">
-            <button type="button" x-show="editing&&!busy" @click="reset()">
+            <button
+              type="button"
+              x-show="(editing||carousel)&&!busy"
+              @click="reset()"
+            >
               Cancel</button
             ><button value="draft" :disabled="busy">Save draft</button
             ><button
@@ -185,6 +320,41 @@
         <template x-for="p in filtered" :key="p.id">
           <article>
             <template
+              x-if="p.kind==='carousel'&&(p.status!=='published'||p.delete_after)"
+            >
+              <div
+                class="mini"
+                x-data="{n:0,startX:0}"
+                @touchstart.passive="startX=$event.touches[0].clientX"
+                @touchend.passive="let d=$event.changedTouches[0].clientX-startX;if(Math.abs(d)>40)n=Math.min(p.slides.length-1,Math.max(0,n+(d<0?1:-1)))"
+                x-effect="if(n>=p.slides.length)n=0"
+              >
+                <template x-if="p.slides[n]?.video"
+                  ><video
+                    controls
+                    playsinline
+                    preload="metadata"
+                    :src="'/api/media/'+p.slides[n].id"
+                  ></video
+                ></template>
+                <template x-if="p.slides[n]&&!p.slides[n].video"
+                  ><img :src="'/api/media/'+p.slides[n].id" alt=""
+                /></template>
+                <div>
+                  <button aria-label="Back" :disabled="!n" @click="n--">
+                    ‹</button
+                  ><small x-text="(n+1)+' / '+p.slides.length"></small
+                  ><button
+                    aria-label="Forward"
+                    :disabled="n===p.slides.length-1"
+                    @click="n++"
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
+            </template>
+            <template
               x-if="p.kind==='reel'&&(p.status!=='published'||p.delete_after)"
               ><video
                 controls
@@ -194,18 +364,18 @@
               ></video
             ></template>
             <img
-              x-show="p.kind!=='reel'&&(p.status!=='published'||p.delete_after)"
-              :src="p.kind==='reel'||p.status==='published'&&!p.delete_after?null:'/api/media/'+p.id"
+              x-show="p.kind==='image'&&(p.status!=='published'||p.delete_after)"
+              :src="p.kind!=='image'||p.status==='published'&&!p.delete_after?null:'/api/media/'+p.id"
               alt=""
             />
             <div>
               <small
                 class="status"
                 :class="p.status"
-                x-text="(p.kind==='reel'?'Reel · ':'')+p.status.replace('_',' ')"
+                x-text="(p.kind==='carousel'?'Carousel · '+p.slides.length+' · ':p.kind==='reel'?'Reel · ':'')+p.status.replace('_',' ')"
               ></small>
               <b
-                x-text="p.caption||(p.kind==='reel'?'Untitled Reel':'Untitled photo')"
+                x-text="p.caption||(p.kind==='carousel'?'Untitled carousel':p.kind==='reel'?'Untitled Reel':'Untitled photo')"
               ></b
               ><small
                 x-text="time(p.published_at||p.scheduled_at||p.created_at)"
@@ -223,6 +393,7 @@
               </button>
               <button
                 x-show="['draft','scheduled','failed'].includes(p.status)"
+                :disabled="busy"
                 @click="action(p,false)"
               >
                 Delete

@@ -5,6 +5,10 @@ async function api(path = "", options) {
 }
 document.addEventListener("alpine:init", () =>
   Alpine.data("studio", () => ({
+    ...carouselComposer(),
+    get current() {
+      return this.slides[this.active];
+    },
     video: false,
     details: "",
     sessionId: "",
@@ -120,6 +124,7 @@ document.addEventListener("alpine:init", () =>
       if (video) this.sessionId = localStorage.getItem(this.resumeKey) || "";
     },
     reset() {
+      this.clearSlides();
       URL.revokeObjectURL(this.preview);
       this.clearMedia();
       this.$refs.form.reset();
@@ -137,9 +142,17 @@ document.addEventListener("alpine:init", () =>
     edit(p) {
       this.reset();
       this.editing = p;
+      if (p.kind === "carousel") {
+        this.carousel = true;
+        this.slides = p.slides.map((s) => ({
+          ...s,
+          key: s.id,
+          src: "/api/media/" + s.id,
+        }));
+      }
       this.video = p.kind === "reel";
       this.caption = p.caption;
-      this.preview = "/api/media/" + p.id;
+      this.preview = this.carousel ? "" : "/api/media/" + p.id;
       this.scenario = p.scenario;
       this.later = !!p.scheduled_at;
       if (this.later)
@@ -151,8 +164,9 @@ document.addEventListener("alpine:init", () =>
     async save(mode) {
       if (this.busy) return;
       this.busy = true;
+      this.error = "";
       try {
-        if (!this.file && !this.editing)
+        if (!this.carousel && !this.file && !this.editing)
           throw Error("Add a photo or video first.");
         const form = new FormData();
         form.set("caption", this.caption);
@@ -163,7 +177,19 @@ document.addEventListener("alpine:init", () =>
         );
         form.set("due", String(Date.parse(this.date + ":00+05:30") / 1000));
         if (this.editing) form.set("revision", this.editing.revision);
-        else if (this.video) {
+        if (this.carousel) {
+          if (this.slides.length < 2)
+            throw Error("Add at least two slides to your carousel.");
+          if (
+            form.get("action") === "schedule" &&
+            !(Number(form.get("due")) > Date.now() / 1000)
+          )
+            throw Error("Choose a future time in IST");
+          this.controller = new AbortController();
+          form.set("slides", await this.prepareSlides(this.controller.signal));
+          this.controller.signal.throwIfAborted();
+          this.controller = null;
+        } else if (!this.editing && this.video) {
           if (!this.details)
             throw Error(
               "Wait for the video preview or choose a browser-compatible MP4.",
@@ -178,11 +204,12 @@ document.addEventListener("alpine:init", () =>
           form.set("upload", await transferVideo(this, this.controller.signal));
           this.controller.signal.throwIfAborted();
           this.controller = null;
-        } else form.set("image", this.file);
+        } else if (!this.editing) form.set("image", this.file);
         await api(this.editing ? "/" + this.editing.id : "", {
           method: this.editing ? "PATCH" : "POST",
           body: form,
         });
+        for (const s of this.slides) s.forget?.();
         this.forget();
         this.reset();
         this.filter = "All";
