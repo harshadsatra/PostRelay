@@ -46,14 +46,7 @@ function carouselComposer() {
     removeSlide() {
       if (this.busy || !this.current) return;
       const [item] = this.slides.splice(this.active, 1);
-      if (item.file) {
-        URL.revokeObjectURL(item.src);
-        if (item.sessionId) {
-          const id = item.sessionId;
-          item.forget();
-          uploadRequest("/" + id, { method: "DELETE" }).catch(() => {});
-        }
-      }
+      releaseMedia(item, true);
       this.active = Math.max(0, Math.min(this.active, this.slides.length - 1));
     },
     startCarousel() {
@@ -82,43 +75,10 @@ function carouselComposer() {
         this.error = "A carousel can contain up to 10 slides.";
         return;
       }
-      for (const file of files) {
-        const video = /\.(mp4|mov)$/i.test(file.name);
-        if (
-          !file.size ||
-          (video
-            ? file.size > 1e9
-            : file.type !== "image/jpeg" || file.size > 8388608)
-        ) {
-          this.error =
-            file.name + " — use a JPEG up to 8 MB or MP4/MOV up to 1 GB.";
-          return;
-        }
-      }
-      this.error = "";
+      this.error = mediaError(files);
+      if (this.error) return;
       const start = this.slides.length;
-      for (const file of files) {
-        const video = /\.(mp4|mov)$/i.test(file.name);
-        let slot = 0,
-          resumeKey;
-        do {
-          resumeKey =
-            "postrelay:slide:" + JSON.stringify([file.name, file.size, slot++]);
-        } while (this.slides.some((s) => s.resumeKey === resumeKey));
-        this.slides.push({
-          key: crypto.randomUUID(),
-          file,
-          video,
-          src: URL.createObjectURL(file),
-          resumeKey,
-          sessionId: video ? localStorage.getItem(resumeKey) || "" : "",
-          progress: 0,
-          forget() {
-            localStorage.removeItem(this.resumeKey);
-            this.sessionId = "";
-          },
-        });
-      }
+      this.slides.push(...newMedia(files, "slide", this.slides));
       this.select(start);
     },
     async prepareSlides(signal) {
@@ -128,40 +88,11 @@ function carouselComposer() {
         this.uploadLabel = "Slide " + (i + 1) + " of " + this.slides.length;
         this.progress = 0;
         try {
-          if (!item.id) {
-            if (item.video) {
-              const ui = this;
-              item.sessionId = await transferVideo(
-                {
-                  file: item.file,
-                  resumeKey: item.resumeKey,
-                  get sessionId() {
-                    return item.sessionId;
-                  },
-                  set sessionId(id) {
-                    item.sessionId = id;
-                  },
-                  forget() {
-                    item.forget();
-                  },
-                  set progress(p) {
-                    ui.progress = p;
-                  },
-                },
-                signal,
-              );
-            } else if (!item.sessionId) {
-              const r = await fetch("/api/photos", {
-                method: "POST",
-                body: item.file,
-                signal,
-              });
-              if (!r.ok) throw Error((await r.text()).slice(0, 120));
-              item.sessionId = (await r.json()).id;
-            }
-          }
+          const id = await stageMedia(item, false, signal, (p) => {
+            this.progress = p;
+          });
           this.progress = 100;
-          result.push({ id: item.id || item.sessionId, video: item.video });
+          result.push({ id, video: item.video });
         } catch (e) {
           this.select(i);
           if (signal.aborted) throw e;

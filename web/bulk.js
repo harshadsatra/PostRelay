@@ -39,7 +39,6 @@ function availableSlots(start, days, times, count, posts, now) {
 }
 function bulkStudio() {
   return {
-    bulkOpen: false,
     bulkBusy: false,
     rows: [],
     startDay: dateKey(Date.now() / 1000),
@@ -67,47 +66,13 @@ function bulkStudio() {
           "Select up to 50 files at once, or group existing items first.";
         return;
       }
-      const invalid = files.find(
-        (file) =>
-          !file.size ||
-          (/\.(mov|mp4)$/i.test(file.name)
-            ? file.size > 1e9
-            : file.type !== "image/jpeg" || file.size > 8388608),
-      );
-      if (invalid) {
-        this.error =
-          invalid.name +
-          " — choose a JPEG up to 8 MB or an MP4/MOV up to 1 GB.";
-        return;
-      }
+      this.error = mediaError(files);
+      if (this.error) return;
       this.receipt = null;
-      this.error = "";
-      for (const file of files) {
-        const video = /\.(mov|mp4)$/i.test(file.name);
-        const key = crypto.randomUUID();
-        let slot = 0,
-          resumeKey;
-        do {
-          resumeKey =
-            "postrelay:batch:" + JSON.stringify([file.name, file.size, slot++]);
-        } while (
-          this.rows.some((r) => r.media.some((m) => m.resumeKey === resumeKey))
-        );
-        const media = {
-          key,
-          video,
-          file,
-          src: URL.createObjectURL(file),
-          resumeKey,
-          sessionId: video ? localStorage.getItem(resumeKey) || "" : "",
-          progress: 0,
-          forget() {
-            localStorage.removeItem(this.resumeKey);
-            this.sessionId = "";
-          },
-        };
+      const existing = this.rows.flatMap((row) => row.media);
+      for (const media of newMedia(files, "batch", existing)) {
         this.rows.push({
-          key,
+          key: media.key,
           media: [media],
           selected: false,
           story: this.batchMode === "story",
@@ -172,56 +137,18 @@ function bulkStudio() {
         })),
       );
     },
-    releaseRow(row, discard) {
-      for (const item of row.media) {
-        URL.revokeObjectURL(item.src);
-        if (discard && item.sessionId)
-          uploadRequest("/" + item.sessionId, { method: "DELETE" }).catch(
-            () => {},
-          );
-        item.forget();
-      }
-    },
     removeRow(i) {
-      this.releaseRow(this.rows[i], true);
+      for (const item of this.rows[i].media) releaseMedia(item, true);
       this.rows.splice(i, 1);
       if (!this.rows.length) this.batchProgress = "";
     },
     clearBatch() {
       if (!confirm("Remove all unscheduled files from this batch?")) return;
-      for (const row of this.rows) this.releaseRow(row, true);
+      for (const item of this.rows.flatMap((r) => r.media))
+        releaseMedia(item, true);
       this.rows = [];
       this.batchProgress = "";
       this.error = "";
-    },
-    async stageItem(item, story, signal) {
-      if (item.video) {
-        const original = item.sessionId;
-        if (original && item.progress === 100) {
-          const status = await uploadRequest("/" + original + "/status", {
-            signal,
-          }).catch((e) => {
-            if (e.status !== 404) throw e;
-          });
-          if (status?.state === "ready") return original;
-        }
-        return transferVideo(item, signal);
-      }
-      if (item.sessionId && item.story === story) return item.sessionId;
-      const r = await fetch("/api/photos" + (story ? "?format=story" : ""), {
-        method: "POST",
-        body: item.file,
-        signal,
-      });
-      if (!r.ok) throw Error((await r.text()).slice(0, 140));
-      if (item.sessionId)
-        uploadRequest("/" + item.sessionId, { method: "DELETE" }).catch(
-          () => {},
-        );
-      item.story = story;
-      item.sessionId = (await r.json()).id;
-      item.progress = 100;
-      return item.sessionId;
     },
     async scheduleBatch() {
       if (this.bulkBusy || !this.rows.length) return;
@@ -252,7 +179,7 @@ function bulkStudio() {
                 this.rows.length +
                 " · " +
                 name;
-              const id = await this.stageItem(item, row.story, signal);
+              const id = await stageMedia(item, row.story, signal);
               media.push({ id, video: item.video });
             }
             rows.push({
@@ -292,7 +219,8 @@ function bulkStudio() {
           first: this.frozen[0],
           last: this.frozen.at(-1),
         };
-        for (const row of this.rows) this.releaseRow(row, false);
+        for (const item of this.rows.flatMap((r) => r.media))
+          releaseMedia(item, false);
         this.rows = [];
         this.pending = null;
         this.batchId = crypto.randomUUID();

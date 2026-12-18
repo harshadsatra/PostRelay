@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>PostRelay · Studio</title>
     <link rel="stylesheet" href="/style.css" />
-    <script defer src="/video.js"></script>
+    <script defer src="/media.js"></script>
     <script defer src="/carousel.js"></script>
     <script defer src="/calendar.js"></script>
     <script defer src="/bulk.js"></script>
@@ -30,22 +30,22 @@
         <div class="switch view-switch">
           <button
             :disabled="bulkBusy"
-            :aria-pressed="!calendarOpen&&!bulkOpen"
-            @click="calendarOpen=false;bulkOpen=false"
+            :aria-pressed="view==='studio'"
+            @click="view='studio'"
           >
             Studio
           </button>
           <button
-            :aria-pressed="calendarOpen"
+            :aria-pressed="view==='calendar'"
             :disabled="busy||bulkBusy"
-            @click="calendarStart=null;bulkOpen=false;calendarOpen=true"
+            @click="calendarStart=null;view='calendar'"
           >
             Calendar
           </button>
           <button
-            :aria-pressed="bulkOpen"
+            :aria-pressed="view==='bulk'"
             :disabled="busy"
-            @click="calendarOpen=false;bulkOpen=true"
+            @click="view='bulk'"
           >
             Bulk
           </button>
@@ -54,8 +54,8 @@
         ><span class="account">@postrelay_demo</span>
       </div>
     </header>
-    <main :class="{planning:calendarOpen||bulkOpen}">
-      <template x-if="bulkOpen">
+    <main :class="{planning:view!=='studio'}">
+      <template x-if="view==='bulk'">
         <section class="bulk" aria-label="Bulk scheduler">
           <h1>Bulk upload</h1>
           <p>Review each post before scheduling. Publishing is simulated.</p>
@@ -64,7 +64,7 @@
               x-text="receipt?receipt.count+' scheduled · '+time(receipt.first)+' – '+time(receipt.last)+' IST':''"
             ></span>
             <button
-              @click="calendarStart=dateKey(receipt.first);bulkOpen=false;calendarOpen=true"
+              @click="calendarStart=dateKey(receipt.first);view='calendar'"
             >
               View calendar
             </button>
@@ -304,7 +304,7 @@
           </div>
         </section>
       </template>
-      <template x-if="calendarOpen">
+      <template x-if="view==='calendar'">
         <section
           class="planner"
           x-data="planner()"
@@ -465,7 +465,7 @@
           </dialog>
         </section>
       </template>
-      <section x-show="!calendarOpen&&!bulkOpen">
+      <section x-show="view==='studio'">
         <h1
           x-text="story?(editing?'Edit Story':'New Story'):editing?'Edit post':'New post'"
         ></h1>
@@ -761,7 +761,7 @@
           </div>
         </form>
       </section>
-      <section x-show="!calendarOpen&&!bulkOpen">
+      <section x-show="view==='studio'">
         <div class="heading">
           <h2>Posts <span x-text="posts.length"></span></h2>
           <small>India time (IST)</small>

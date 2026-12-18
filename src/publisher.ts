@@ -10,14 +10,24 @@ export type Env = {
 };
 export const now = () => Math.floor(Date.now() / 1000);
 export const scenarios = ["success", "reject", "timeout"];
-export function mockPublish(id: string, scenario: string, attempt: number) {
-  if (scenario === "reject" && attempt === 1)
+export function mockPublish(
+  id: string,
+  scenario: string,
+  attempt: number,
+  slides: ReturnType<typeof parseSlides> = null,
+) {
+  if (scenario === "reject" && attempt === 1) {
+    let target = "the media (code 36003)";
+    if (slides) {
+      const video = slides.findIndex((slide) => slide.video);
+      target = `slide ${video < 0 ? 1 : video + 1}`;
+    }
     return {
       status: "failed",
-      error:
-        "Mock Instagram rejected the media (code 36003). Retry to simulate recovery.",
+      error: `Mock Instagram rejected ${target}. Retry to simulate recovery.`,
       media: null,
     };
+  }
   if (scenario === "timeout")
     return {
       status: "needs_review",
@@ -65,7 +75,13 @@ export async function sweep(env: Env) {
 }
 export async function publish(env: Env, { id, revision }: Job) {
   const processing = await env.DB.prepare(
-    "UPDATE posts SET status='processing', attempts=attempts+1, poll_at=unixepoch()+5,container_id=CASE WHEN kind IN ('reel','story_video') THEN COALESCE(container_id,'mock-'||kind||'-'||id) ELSE container_id END WHERE id=? AND revision=? AND status='scheduled' AND kind IN ('reel','story_video','carousel') AND scheduled_at<=unixepoch() RETURNING id",
+    `UPDATE posts
+     SET status='processing', attempts=attempts+1, poll_at=unixepoch()+5,
+         container_id=CASE WHEN kind='carousel' THEN container_id
+                           ELSE COALESCE(container_id,'mock-'||kind||'-'||id) END
+     WHERE id=? AND revision=? AND status='scheduled' AND scheduled_at<=unixepoch()
+       AND kind IN ('reel','story_video','carousel')
+     RETURNING id`,
   )
     .bind(id, revision)
     .first();
@@ -74,8 +90,14 @@ export async function publish(env: Env, { id, revision }: Job) {
     return;
   }
   const post = await env.DB.prepare(
-    `UPDATE posts SET status='processing',attempts=attempts+(kind IN ('image','story_image')), poll_at=NULL,
- lease_until=? WHERE id=? AND revision=? AND ((kind IN ('image','story_image') AND status='scheduled' AND scheduled_at<=?) OR (kind IN ('reel','story_video','carousel') AND status='processing' AND poll_at<=unixepoch())) RETURNING scenario,attempts,slides,kind`,
+    `UPDATE posts
+     SET status='processing', attempts=attempts+(status='scheduled'),
+         poll_at=NULL, lease_until=?
+     WHERE id=? AND revision=? AND (
+       (status='scheduled' AND kind IN ('image','story_image') AND scheduled_at<=?)
+       OR (status='processing' AND poll_at<=unixepoch())
+     )
+     RETURNING scenario,attempts,slides,kind`,
   )
     .bind(now() + 120, id, revision, now())
     .first<{
@@ -88,29 +110,16 @@ export async function publish(env: Env, { id, revision }: Job) {
   const slides = parseSlides(post.slides);
   if (post.kind === "carousel" && !slides) throw Error("Invalid carousel data");
   const keys = slides?.map((s) => s.id) ?? [id];
-  const rejectedIndex = Math.max(0, slides?.findIndex((s) => s.video) ?? 0);
-  let error = "";
+  let missing = "";
   for (const [i, key] of keys.entries()) {
     if (!(await env.MEDIA.head(key))) {
-      error = slides ? "Slide " + (i + 1) + " is missing" : "Media missing";
-      break;
-    }
-    if (
-      slides &&
-      post.scenario === "reject" &&
-      post.attempts === 1 &&
-      i === rejectedIndex
-    ) {
-      error =
-        "Mock Instagram rejected slide " +
-        (i + 1) +
-        ". Retry to simulate recovery.";
+      missing = slides ? `Slide ${i + 1} is missing` : "Media missing";
       break;
     }
   }
-  const result = error
-    ? { status: "failed", error, media: null }
-    : mockPublish(id, post.scenario, post.attempts);
+  const result = missing
+    ? { status: "failed", error: missing, media: null }
+    : mockPublish(id, post.scenario, post.attempts, slides);
   const at = result.media ? now() : null;
   await env.DB.prepare(
     `UPDATE posts SET status=?,error=?,ig_media_id=?,published_at=?,delete_after=?,container_id=COALESCE(container_id,?),lease_until=NULL WHERE id=? AND revision=? AND status='processing'`,
@@ -121,7 +130,9 @@ export async function publish(env: Env, { id, revision }: Job) {
       result.media,
       at,
       at ? at + 604800 : null,
-      error ? null : "mock-container-" + id,
+      missing || (slides && result.status === "failed")
+        ? null
+        : "mock-container-" + id,
       id,
       revision,
     )
