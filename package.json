@@ -1,0 +1,27 @@
+{
+  "name": "postrelay",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "db": "wrangler d1 migrations apply DB --local",
+    "dev": "npm run db && node dev.mjs",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "lint": "prettier --check src tests web/index.html web/style.css web/app.js *.ts *.mjs"
+  },
+  "dependencies": {
+    "alpinejs": "^3.17.6",
+    "hono": "^5.0.3",
+    "image-size": "^2.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@playwright/test": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

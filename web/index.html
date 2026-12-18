@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>PostRelay · Studio</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+    <script defer src="/alpine.js"></script>
+  </head>
+  <body x-data="studio">
+    <header>
+      <div class="bar">
+        <strong
+          ><svg viewBox="0 0 36 36" width="36" aria-hidden="true">
+            <rect width="36" height="36" rx="11" fill="#2354cf" />
+            <path
+              d="M7 11h15l-4-4m11 18H14l4 4M8 24l6-13m8 14 6-13"
+              fill="none"
+              stroke="white"
+              stroke-width="3"
+              stroke-linejoin="round"
+            /></svg
+          >PostRelay</strong
+        ><span class="tag">Local mock</span
+        ><span class="account">@postrelay_demo</span>
+      </div>
+    </header>
+    <main>
+      <section>
+        <h1 x-text="editing?'Edit post':'New post'"></h1>
+        <form @submit.prevent="save($event.submitter.value)" x-ref="form">
+          <label
+            class="drop"
+            @dragover.prevent
+            @drop.prevent="!editing && choose($event.dataTransfer.files[0])"
+          >
+            <input
+              type="file"
+              accept="image/jpeg"
+              :disabled="!!editing"
+              @change="choose($event.target.files[0])"
+              aria-label="Upload JPEG"
+            />
+            <div x-show="!preview">
+              <svg width="128" viewBox="0 0 144 100" aria-hidden="true">
+                <g transform="rotate(-12 64 50)">
+                  <rect
+                    x="18"
+                    y="13"
+                    width="89"
+                    height="71"
+                    rx="8"
+                    fill="#a7c6fa"
+                  />
+                </g>
+                <g transform="rotate(7 77 48)">
+                  <rect
+                    x="32"
+                    y="10"
+                    width="88"
+                    height="74"
+                    rx="8"
+                    fill="white"
+                    stroke="#2354cf"
+                    stroke-width="2"
+                  />
+                  <path d="M39 17h74v60H39z" fill="#e2efff" />
+                  <circle cx="92" cy="34" r="10" fill="#ffa850" />
+                  <path d="M39 60 59 37 96 77H39" fill="#6393ed" />
+                  <path d="M56 77 90 49 113 67V77" fill="#2354cf" />
+                </g>
+                <circle cx="116" cy="71" r="16" fill="#152943" />
+                <path d="M108 71h16m-8-8v16" stroke="white" stroke-width="3" />
+              </svg>
+              <b>Drop a photo or <u>browse</u></b
+              ><small>JPEG up to 8 MB · 4:5 to 1.91:1</small>
+            </div>
+            <img x-show="preview" :src="preview||null" alt="Post preview" />
+          </label>
+          <label
+            >Caption
+            <small class="count" x-text="caption.length+' / 2200'"></small>
+            <textarea
+              x-model="caption"
+              maxlength="2200"
+              placeholder="Write a caption…"
+              rows="4"
+            ></textarea>
+          </label>
+          <div class="switch">
+            <button type="button" :aria-pressed="!later" @click="later=false">
+              Publish now</button
+            ><button type="button" :aria-pressed="later" @click="later=true">
+              Schedule
+            </button>
+          </div>
+          <label x-show="later"
+            >Date and time (IST)<input type="datetime-local" x-model="date"
+          /></label>
+          <label
+            >Mock response<select x-model="scenario">
+              <option value="success">Success</option>
+              <option value="reject">Reject first attempt</option>
+              <option value="timeout">Lost response</option>
+            </select></label
+          >
+          <div class="actions">
+            <button type="button" x-show="editing" @click="reset()">
+              Cancel</button
+            ><button value="draft" :disabled="busy">Save draft</button
+            ><button
+              class="primary"
+              value="send"
+              :disabled="busy"
+              x-text="later?'Schedule post':'Publish post'"
+            ></button>
+          </div>
+        </form>
+      </section>
+      <section>
+        <div class="heading">
+          <h2>Posts <span x-text="posts.length"></span></h2>
+          <small>India time (IST)</small>
+        </div>
+        <p>Publishing is simulated. Nothing goes to Instagram.</p>
+        <nav>
+          <template
+            x-for="t in ['All','Draft','Scheduled','Published','Issues']"
+            ><button
+              :aria-pressed="filter===t"
+              @click="filter=t"
+              x-text="t"
+            ></button
+          ></template>
+        </nav>
+        <div class="empty" x-show="!filtered.length">
+          <b
+            x-text="posts.length?'No matching posts':'Your queue is empty'"
+          ></b>
+          <p
+            x-text="posts.length?'Choose another filter.':'Add a photo to create your first post.'"
+          ></p>
+        </div>
+        <template x-for="p in filtered" :key="p.id">
+          <article>
+            <img
+              x-show="p.status!=='published'||p.delete_after"
+              :src="p.status==='published'&&!p.delete_after?null:'/api/media/'+p.id"
+              alt=""
+            />
+            <div>
+              <small
+                class="status"
+                :class="p.status"
+                x-text="p.status.replace('_',' ')"
+              ></small>
+              <b x-text="p.caption||'Untitled photo'"></b
+              ><small
+                x-text="time(p.published_at||p.scheduled_at||p.created_at)"
+              ></small>
+              <p class="error" x-show="p.error" x-text="p.error"></p>
+              <button
+                x-show="['draft','scheduled'].includes(p.status)"
+                @click="edit(p)"
+              >
+                Edit
+              </button>
+              <button x-show="p.status==='failed'" @click="action(p,true)">
+                Retry
+              </button>
+              <button
+                x-show="['draft','scheduled','failed'].includes(p.status)"
+                @click="action(p,false)"
+              >
+                Delete
+              </button>
+            </div>
+          </article></template
+        >
+      </section>
+    </main>
+    <div role="alert" x-cloak x-show="error">
+      <span x-text="error"></span><button @click="error=''">Dismiss</button>
+    </div>
+  </body>
+</html>

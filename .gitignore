@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+dist/
+.DS_Store
+web/alpine.js
+test-results/
