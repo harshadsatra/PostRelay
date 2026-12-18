@@ -65,17 +65,17 @@ export async function sweep(env: Env) {
 }
 export async function publish(env: Env, { id, revision }: Job) {
   const processing = await env.DB.prepare(
-    "UPDATE posts SET status='processing', attempts=attempts+1, poll_at=unixepoch()+5,container_id=CASE WHEN kind='reel' THEN COALESCE(container_id,?) ELSE container_id END WHERE id=? AND revision=? AND status='scheduled' AND kind IN ('reel','carousel') AND scheduled_at<=unixepoch() RETURNING id",
+    "UPDATE posts SET status='processing', attempts=attempts+1, poll_at=unixepoch()+5,container_id=CASE WHEN kind IN ('reel','story_video') THEN COALESCE(container_id,'mock-'||kind||'-'||id) ELSE container_id END WHERE id=? AND revision=? AND status='scheduled' AND kind IN ('reel','story_video','carousel') AND scheduled_at<=unixepoch() RETURNING id",
   )
-    .bind("mock-reel-" + id, id, revision)
+    .bind(id, revision)
     .first();
   if (processing) {
     await env.JOBS.send({ id, revision }, { delaySeconds: 6 });
     return;
   }
   const post = await env.DB.prepare(
-    `UPDATE posts SET status='processing',attempts=attempts+(kind='image'), poll_at=NULL,
- lease_until=? WHERE id=? AND revision=? AND ((kind='image' AND status='scheduled' AND scheduled_at<=?) OR (kind IN ('reel','carousel') AND status='processing' AND poll_at<=unixepoch())) RETURNING scenario,attempts,slides,kind`,
+    `UPDATE posts SET status='processing',attempts=attempts+(kind IN ('image','story_image')), poll_at=NULL,
+ lease_until=? WHERE id=? AND revision=? AND ((kind IN ('image','story_image') AND status='scheduled' AND scheduled_at<=?) OR (kind IN ('reel','story_video','carousel') AND status='processing' AND poll_at<=unixepoch())) RETURNING scenario,attempts,slides,kind`,
   )
     .bind(now() + 120, id, revision, now())
     .first<{

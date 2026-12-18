@@ -441,3 +441,72 @@ progress {
   margin: 0;
   font-size: 20px;
 }
+.story-frame {
+  position: relative;
+  margin: 0 auto 14px;
+  width: min(100%, 255px);
+  aspect-ratio: 9/16;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #152943;
+}
+.story-frame img,
+.story-frame video {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  display: block;
+  object-fit: contain;
+}
+.story-profile {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 12px 14px 28px;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  text-shadow: 0 1px 4px #152943;
+  background: linear-gradient(#152943ac, transparent);
+}
+.story-profile::before {
+  display: block;
+  content: "";
+  height: 3px;
+  border-radius: 4px;
+  background: #ffffffbd;
+  margin-bottom: 10px;
+}
+.story-profile span {
+  display: inline-grid;
+  place-items: center;
+  background: #2354cf;
+  width: 28px;
+  height: 28px;
+  border: 1px solid white;
+  border-radius: 50%;
+  margin-right: 8px;
+  font-size: 11px;
+}
+.story-row > img,
+.story-row > video {
+  width: 100px;
+  aspect-ratio: 9/16;
+  height: auto;
+  object-fit: contain;
+  background: #152943;
+  flex-shrink: 0;
+}
+@media (max-width: 460px) {
+  .switch {
+    gap: 2px;
+  }
+  .switch button,
+  .actions button {
+    padding: 9px 4px;
+    font-size: 13px;
+  }
+  .actions {
+    gap: 5px;
+  }
+}

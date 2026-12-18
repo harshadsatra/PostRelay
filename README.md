@@ -23,6 +23,14 @@ Choose a mock response before publishing.
 
 Use /api/activity for the last 100 state changes. No live integration exists. Keep this development server on loopback. Anyone with local access may read its data. Use test images only.
 
+## Stories
+
+Choose Story and add one JPEG (up to 8 MB) or browser-playable MP4/MOV (up to 1 GB). The 9:16 preview fits the whole file. The account header is a preview overlay only. For a full frame use a vertical 9:16 source. Stories skip the feed caption. Video uploads support pause and resume.
+
+Save a draft, publish a mock Story now or schedule it in India time. Wait for the Story to appear in Posts before closing the tab. Keep the local server running. Edit a draft or scheduled Story to change timing. The mock displays a 24-hour visibility window after publication. Expired Stories remain in local history and follow the existing seven-day media cleanup policy.
+
+These are local upload limits and simulated behaviors. Verify live account eligibility and media requirements before connecting Meta.
+
 ## Carousels
 
 Choose Carousel or select multiple files together. Mix 2–10 JPEG photos and MP4/MOV videos using the same per-file limits as individual posts. Add media, remove the selected slide, drag thumbnails or use Earlier and Later to set the cover and playback order. Swipe the preview or use the arrow keys when it has focus. The preview fits each original inside a square and does not simulate Instagram cropping.
@@ -46,6 +54,6 @@ Use H.264 MP4 for the most reliable preview. Browser codec support varies. The s
 
 The Hono Worker uses local D1, R2, Queues and static assets. The dev launcher copies Alpine from npm and enables LOCAL_MOCK for local requests. The default Worker configuration denies access. Do not deploy this mock configuration.
 
-See [BUILD_PLAN.md](BUILD_PLAN.md) for the roadmap. The JPEG prototype sends uploads through the local Worker and uses the post ID as the object key. Before live use, implement Access, OAuth and encrypted refresh, direct uploads, real container polling and reconciliation, production migrations and deployment checks. Reels use Worker-proxied multipart uploads against local R2. Live carousel child-container processing and Stories remain planned.
+See [BUILD_PLAN.md](BUILD_PLAN.md) for the roadmap. The JPEG prototype sends uploads through the local Worker and uses the post ID as the object key. Before live use, implement Access, OAuth and encrypted refresh, direct uploads, real container polling and reconciliation, production migrations and deployment checks. Reels use Worker-proxied multipart uploads against local R2. Live carousel child-container processing and Story capability checks remain planned.
 
 Licensed under [AGPL-3.0-only](LICENSE).

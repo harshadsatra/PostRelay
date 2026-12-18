@@ -49,13 +49,13 @@ app.get("/api/activity", async (c) =>
   ),
 );
 
-async function jpeg(file: Blob) {
+async function jpeg(file: Blob, story = false) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   try {
     const { width, height, type } = imageSize(bytes);
     if (type !== "jpg" || bytes.at(-2) !== 255 || bytes.at(-1) !== 217)
       throw Error();
-    if (width / height < 0.8 || width / height > 1.91)
+    if (!story && (width / height < 0.8 || width / height > 1.91))
       return "Use an aspect ratio between 4:5 and 1.91:1";
   } catch {
     return "Invalid JPEG image";
@@ -140,6 +140,17 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   if ((c.req.method === "PATCH") !== !!existing)
     return c.text("Invalid post route", 405);
   const upload = String(form.get("upload") ?? "");
+  const story = form.get("format") === "story";
+  if (form.has("format") && !story) return c.text("Unknown post format", 400);
+  if (story) {
+    const mediaCount =
+      form.getAll("image").length + form.getAll("upload").length;
+    if (caption || form.has("slides") || mediaCount !== (existing ? 0 : 1))
+      return c.text(
+        "A Story uses one image or video and no feed caption.",
+        400,
+      );
+  }
   const id = existing || upload || crypto.randomUUID();
   const db = c.env.DB;
   if (form.has("slides")) {
@@ -164,17 +175,33 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   } else if (existing) {
     const row = await db
       .prepare(
-        "UPDATE posts SET caption=?,scenario=?,status=?,scheduled_at=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('draft','scheduled') RETURNING id",
+        "UPDATE posts SET caption=?,scenario=?,status=?,scheduled_at=?,revision=revision+1 WHERE id=? AND revision=? AND (kind IN ('story_image','story_video'))=? AND status IN ('draft','scheduled') RETURNING id",
       )
-      .bind(caption, scenario, status, due, id, String(form.get("revision")))
+      .bind(
+        caption,
+        scenario,
+        status,
+        due,
+        id,
+        String(form.get("revision")),
+        Number(story),
+      )
       .first();
     if (!row) return c.text("Post changed. Refresh and try again.", 409);
   } else if (upload) {
     const row = await db
       .prepare(
-        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) SELECT id,'reel',?,?,?,?,? FROM uploads WHERE mime!='image/jpeg' AND id=? AND state='ready' AND expires>unixepoch() RETURNING id",
+        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) SELECT id,?,?,?,?,?,? FROM uploads WHERE mime!='image/jpeg' AND id=? AND state='ready' AND expires>unixepoch() RETURNING id",
       )
-      .bind(caption, scenario, status, due, now(), upload)
+      .bind(
+        story ? "story_video" : "reel",
+        caption,
+        scenario,
+        status,
+        due,
+        now(),
+        upload,
+      )
       .first();
     if (!row)
       return c.text("Upload expired or already saved. Check your posts.", 409);
@@ -182,15 +209,23 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
     const file = form.get("image");
     if (!(file instanceof File) || file.size > 8 * 1024 * 1024)
       return c.text("Select a JPEG up to 8 MB", 400);
-    const bytes = await jpeg(file);
+    const bytes = await jpeg(file, story);
     if (typeof bytes === "string") return c.text(bytes, 400);
     await c.env.MEDIA.put(id, bytes);
     try {
       await db
         .prepare(
-          "INSERT INTO posts(id,caption,scenario,status,scheduled_at,created_at) VALUES(?,?,?,?,?,?)",
+          "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) VALUES(?,?,?,?,?,?,?)",
         )
-        .bind(id, caption, scenario, status, due, now())
+        .bind(
+          id,
+          story ? "story_image" : "image",
+          caption,
+          scenario,
+          status,
+          due,
+          now(),
+        )
         .run();
     } catch (e) {
       await c.env.MEDIA.delete(id);

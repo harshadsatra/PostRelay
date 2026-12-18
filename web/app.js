@@ -9,6 +9,30 @@ document.addEventListener("alpine:init", () =>
     get current() {
       return this.slides[this.active];
     },
+    story: false,
+    clock: Date.now() / 1000,
+    single(story) {
+      if (
+        this.carousel &&
+        this.slides.length &&
+        !confirm("Clear the carousel selection?")
+      )
+        return;
+      if (this.carousel) {
+        this.clearSlides();
+        this.clearMedia();
+      }
+      this.story = story;
+      this.error = "";
+    },
+    storyLabel(p) {
+      if (!p.published_at)
+        return p.kind === "story_video" ? "Video Story" : "Photo Story";
+      const expiry = p.published_at + 86400;
+      return this.clock >= expiry
+        ? "Story expired"
+        : "Visible until " + this.time(expiry);
+    },
     video: false,
     details: "",
     sessionId: "",
@@ -83,6 +107,7 @@ document.addEventListener("alpine:init", () =>
     },
     async load() {
       try {
+        this.clock = Date.now() / 1000;
         this.posts = await api();
       } catch (e) {
         this.error = e.message;
@@ -124,6 +149,7 @@ document.addEventListener("alpine:init", () =>
       if (video) this.sessionId = localStorage.getItem(this.resumeKey) || "";
     },
     reset() {
+      this.story = false;
       this.clearSlides();
       URL.revokeObjectURL(this.preview);
       this.clearMedia();
@@ -150,7 +176,8 @@ document.addEventListener("alpine:init", () =>
           src: "/api/media/" + s.id,
         }));
       }
-      this.video = p.kind === "reel";
+      this.story = p.kind.startsWith("story_");
+      this.video = p.kind === "reel" || p.kind === "story_video";
       this.caption = p.caption;
       this.preview = this.carousel ? "" : "/api/media/" + p.id;
       this.scenario = p.scenario;
@@ -169,7 +196,8 @@ document.addEventListener("alpine:init", () =>
         if (!this.carousel && !this.file && !this.editing)
           throw Error("Add a photo or video first.");
         const form = new FormData();
-        form.set("caption", this.caption);
+        if (this.story) form.set("format", "story");
+        else form.set("caption", this.caption);
         form.set("scenario", this.scenario);
         form.set(
           "action",

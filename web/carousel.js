@@ -60,6 +60,7 @@ function carouselComposer() {
       if (this.busy || this.editing) return;
       const file = this.file;
       this.clearMedia();
+      this.story = false;
       this.carousel = true;
       if (file) this.addSlides([file]);
     },
@@ -67,6 +68,10 @@ function carouselComposer() {
       const files = Array.from(list);
       this.$refs.picker.value = "";
       if (this.busy || !files.length) return;
+      if (this.story && files.length !== 1) {
+        this.error = "Choose one file per Story.";
+        return;
+      }
       if (!this.carousel && files.length === 1) return this.choose(files[0]);
       if (!this.carousel) this.startCarousel();
       this.addSlides(files);
