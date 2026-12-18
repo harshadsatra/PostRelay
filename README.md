@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:8787. Drop a JPEG (up to 8 MB, 4:5 through 1.91:1), write a caption and save a draft, publish now or schedule in India time. Edit a draft or scheduled post to change its caption or time. To replace an image, create another post.
+Open http://127.0.0.1:8787. Drop a JPEG (up to 8 MB, 4:5 through 1.91:1) or browser-playable MP4/MOV Reel (up to 1 GB), write a caption and save a draft, publish now or schedule in India time. Edit a draft or scheduled post to change its caption or time. To replace media, create another post.
 
 The local driver triggers a sweep every 15 seconds. Leave the process running. Closing the tab is fine. Overdue jobs resume after restart. Scheduled and published times are stored as Unix seconds. Local Wrangler state, including images, survives restarts under the ignored .wrangler directory. Published originals become eligible for deletion after seven days.
 
@@ -23,15 +23,21 @@ Choose a mock response before publishing.
 
 Use /api/activity for the last 100 state changes. No live integration exists. Keep this development server on loopback. Anyone with local access may read its data. Use test images only.
 
+## Reels
+
+Selecting a video shows a local preview, dimensions, duration and file size. Saving, scheduling or publishing starts an 8 MiB multipart transfer. Keep the page open until a post appears. Pause or interrupt an upload and submit again to resume. After a reload, select the same file in the same browser and re-enter the caption and schedule. The app checks completed chunks against SHA-256 digests before skipping them. Discard removes a pending transfer. Unattached uploads expire after 24 hours.
+
+Use H.264 MP4 for the most reliable preview. Browser codec support varies. The server checks the container and video track headers. It does not transcode files or certify Instagram eligibility. Due Reels pass through simulated processing for several seconds. The 1 GB cap is a local design choice.
+
 ## Development
 
 - npm run check checks Worker types.
 - npm run lint checks formatting.
 - npm test runs Vitest.
-- npm run e2e runs Playwright with installed Chrome on port 8799 using fresh isolated Wrangler state.
+- npm run e2e runs Playwright with installed Chrome and FFmpeg with libx264 on port 8799 using fresh isolated Wrangler state.
 
 The Hono Worker uses local D1, R2, Queues and static assets. The dev launcher copies Alpine from npm and enables LOCAL_MOCK for local requests. The default Worker configuration denies access. Do not deploy this mock configuration.
 
-See [BUILD_PLAN.md](BUILD_PLAN.md) for the roadmap. The JPEG prototype sends uploads through the local Worker and uses the post ID as the object key. Before live use, implement Access, OAuth and encrypted refresh, direct uploads, real container polling and reconciliation, production migrations and deployment checks. Video, carousels and Stories remain planned.
+See [BUILD_PLAN.md](BUILD_PLAN.md) for the roadmap. The JPEG prototype sends uploads through the local Worker and uses the post ID as the object key. Before live use, implement Access, OAuth and encrypted refresh, direct uploads, real container polling and reconciliation, production migrations and deployment checks. Reels use Worker-proxied multipart uploads against local R2. Carousels and Stories remain planned.
 
 Licensed under [AGPL-3.0-only](LICENSE).

@@ -5,6 +5,63 @@ async function api(path = "", options) {
 }
 document.addEventListener("alpine:init", () =>
   Alpine.data("studio", () => ({
+    video: false,
+    details: "",
+    sessionId: "",
+    progress: 0,
+    controller: null,
+    get resumeKey() {
+      return this.file
+        ? "postrelay:" + JSON.stringify([this.file.name, this.file.size])
+        : "";
+    },
+    forget() {
+      if (this.resumeKey) localStorage.removeItem(this.resumeKey);
+      this.sessionId = "";
+    },
+    async discard() {
+      try {
+        if (this.sessionId)
+          await uploadRequest("/" + this.sessionId, { method: "DELETE" }).catch(
+            (e) => {
+              if (e.status !== 404) throw e;
+            },
+          );
+        this.forget();
+        this.clearMedia();
+      } catch (e) {
+        this.error = e.message;
+      }
+    },
+    clearMedia() {
+      URL.revokeObjectURL(this.preview);
+      this.$refs.picker.value = "";
+      Object.assign(this, {
+        preview: "",
+        file: null,
+        details: "",
+        video: false,
+        sessionId: "",
+        progress: 0,
+        error: "",
+      });
+    },
+    metadata(el) {
+      if (!el.videoWidth || !Number.isFinite(el.duration) || el.duration <= 0) {
+        this.error = "Choose a playable video";
+        return;
+      }
+      this.details =
+        el.videoWidth +
+        " × " +
+        el.videoHeight +
+        " · " +
+        Math.ceil(el.duration) +
+        " s" +
+        (this.file
+          ? " · " + (this.file.size / 1000000).toFixed(2) + " MB"
+          : "");
+    },
     posts: [],
     editing: null,
     caption: "",
@@ -44,18 +101,27 @@ document.addEventListener("alpine:init", () =>
       });
     },
     choose(file) {
-      if (!file) return;
-      if (file.type !== "image/jpeg" || file.size > 8388608) {
-        this.error = "Choose a JPEG up to 8 MB";
+      if (!file || this.busy || this.editing) return;
+      this.clearMedia();
+      const video = /\.(mp4|mov)$/i.test(file.name);
+      if (video && (!file.size || file.size > 1e9)) {
+        this.error = "Choose a video up to 1 GB";
+        return;
+      }
+      if (!video && (file.type !== "image/jpeg" || file.size > 8388608)) {
+        this.error = "Choose a JPEG, MP4 or MOV";
         return;
       }
       this.error = "";
       URL.revokeObjectURL(this.preview);
+      this.video = video;
       this.preview = URL.createObjectURL(file);
       this.file = file;
+      if (video) this.sessionId = localStorage.getItem(this.resumeKey) || "";
     },
     reset() {
       URL.revokeObjectURL(this.preview);
+      this.clearMedia();
       this.$refs.form.reset();
       Object.assign(this, {
         editing: null,
@@ -71,6 +137,7 @@ document.addEventListener("alpine:init", () =>
     edit(p) {
       this.reset();
       this.editing = p;
+      this.video = p.kind === "reel";
       this.caption = p.caption;
       this.preview = "/api/media/" + p.id;
       this.scenario = p.scenario;
@@ -85,7 +152,8 @@ document.addEventListener("alpine:init", () =>
       if (this.busy) return;
       this.busy = true;
       try {
-        if (!this.file && !this.editing) throw Error("Add a photo first.");
+        if (!this.file && !this.editing)
+          throw Error("Add a photo or video first.");
         const form = new FormData();
         form.set("caption", this.caption);
         form.set("scenario", this.scenario);
@@ -95,22 +163,39 @@ document.addEventListener("alpine:init", () =>
         );
         form.set("due", String(Date.parse(this.date + ":00+05:30") / 1000));
         if (this.editing) form.set("revision", this.editing.revision);
-        else form.set("image", this.file);
+        else if (this.video) {
+          if (!this.details)
+            throw Error(
+              "Wait for the video preview or choose a browser-compatible MP4.",
+            );
+          if (
+            this.later &&
+            mode !== "draft" &&
+            !(Number(form.get("due")) > Date.now() / 1000)
+          )
+            throw Error("Choose a future time in IST");
+          this.controller = new AbortController();
+          form.set("upload", await transferVideo(this, this.controller.signal));
+          this.controller.signal.throwIfAborted();
+          this.controller = null;
+        } else form.set("image", this.file);
         await api(this.editing ? "/" + this.editing.id : "", {
           method: this.editing ? "PATCH" : "POST",
           body: form,
         });
+        this.forget();
         this.reset();
         this.filter = "All";
         await this.load();
       } catch (e) {
-        this.error = e.message;
+        if (e.name !== "AbortError") this.error = e.message;
       } finally {
+        this.controller = null;
         this.busy = false;
       }
     },
     async action(p, retry) {
-      if (!retry && !confirm("Delete this post and its photo?")) return;
+      if (!retry && !confirm("Delete this post and its media?")) return;
       try {
         await api("/" + p.id + (retry ? "/retry" : "?revision=" + p.revision), {
           method: retry ? "POST" : "DELETE",

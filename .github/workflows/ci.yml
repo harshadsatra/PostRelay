@@ -20,4 +20,5 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run e2e

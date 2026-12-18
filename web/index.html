@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>PostRelay · Studio</title>
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/video.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/alpine.js"></script>
   </head>
@@ -30,17 +31,35 @@
       <section>
         <h1 x-text="editing?'Edit post':'New post'"></h1>
         <form @submit.prevent="save($event.submitter.value)" x-ref="form">
+          <div x-show="video">
+            <video
+              controls
+              playsinline
+              :src="video?preview:null"
+              @loadedmetadata="metadata($event.target)"
+              @error="if(video)error='Cannot preview this video. Try H.264 MP4.'"
+            ></video>
+            <b>Reel</b><small x-text="details"></small>
+            <button
+              type="button"
+              x-show="!busy&&!editing"
+              @click="discard()"
+              x-text="sessionId?'Discard upload':'Remove video'"
+            ></button>
+          </div>
           <label
+            x-show="!video"
             class="drop"
             @dragover.prevent
             @drop.prevent="!editing && choose($event.dataTransfer.files[0])"
           >
             <input
               type="file"
-              accept="image/jpeg"
+              x-ref="picker"
+              accept="image/jpeg,video/mp4,video/quicktime,.mov,.mp4"
               :disabled="!!editing"
               @change="choose($event.target.files[0])"
-              aria-label="Upload JPEG"
+              aria-label="Upload JPEG, MP4 or MOV"
             />
             <div x-show="!preview">
               <svg width="128" viewBox="0 0 144 100" aria-hidden="true">
@@ -73,22 +92,27 @@
                 <circle cx="116" cy="71" r="16" fill="#152943" />
                 <path d="M108 71h16m-8-8v16" stroke="white" stroke-width="3" />
               </svg>
-              <b>Drop a photo or <u>browse</u></b
-              ><small>JPEG up to 8 MB · 4:5 to 1.91:1</small>
+              <b>Drop a photo or video, or <u>browse</u></b
+              ><small>JPEG up to 8 MB · MP4 or MOV up to 1 GB</small>
             </div>
-            <img x-show="preview" :src="preview||null" alt="Post preview" />
+            <img
+              x-show="preview&&!video"
+              :src="!video&&preview||null"
+              alt="Post preview"
+            />
           </label>
           <label
             >Caption
             <small class="count" x-text="caption.length+' / 2200'"></small>
             <textarea
+              :disabled="busy"
               x-model="caption"
               maxlength="2200"
               placeholder="Write a caption…"
               rows="4"
             ></textarea>
           </label>
-          <div class="switch">
+          <div class="switch" :inert="busy">
             <button type="button" :aria-pressed="!later" @click="later=false">
               Publish now</button
             ><button type="button" :aria-pressed="later" @click="later=true">
@@ -96,17 +120,33 @@
             </button>
           </div>
           <label x-show="later"
-            >Date and time (IST)<input type="datetime-local" x-model="date"
+            >Date and time (IST)<input
+              type="datetime-local"
+              :disabled="busy"
+              x-model="date"
           /></label>
           <label
-            >Mock response<select x-model="scenario">
+            >Mock response<select :disabled="busy" x-model="scenario">
               <option value="success">Success</option>
               <option value="reject">Reject first attempt</option>
               <option value="timeout">Lost response</option>
             </select></label
           >
+          <div x-show="controller||sessionId" aria-live="polite">
+            <progress max="100" :value="progress"></progress>
+            <small
+              x-text="controller?'Uploading Reel · '+progress+'%':busy?'Saving…':'Upload saved locally. Submit again to resume.'"
+            ></small>
+            <button
+              type="button"
+              x-show="controller"
+              @click="controller.abort()"
+            >
+              Pause upload
+            </button>
+          </div>
           <div class="actions">
-            <button type="button" x-show="editing" @click="reset()">
+            <button type="button" x-show="editing&&!busy" @click="reset()">
               Cancel</button
             ><button value="draft" :disabled="busy">Save draft</button
             ><button
@@ -139,29 +179,41 @@
             x-text="posts.length?'No matching posts':'Your queue is empty'"
           ></b>
           <p
-            x-text="posts.length?'Choose another filter.':'Add a photo to create your first post.'"
+            x-text="posts.length?'Choose another filter.':'Add a photo or video to create your first post.'"
           ></p>
         </div>
         <template x-for="p in filtered" :key="p.id">
           <article>
+            <template
+              x-if="p.kind==='reel'&&(p.status!=='published'||p.delete_after)"
+              ><video
+                controls
+                playsinline
+                preload="metadata"
+                :src="'/api/media/'+p.id"
+              ></video
+            ></template>
             <img
-              x-show="p.status!=='published'||p.delete_after"
-              :src="p.status==='published'&&!p.delete_after?null:'/api/media/'+p.id"
+              x-show="p.kind!=='reel'&&(p.status!=='published'||p.delete_after)"
+              :src="p.kind==='reel'||p.status==='published'&&!p.delete_after?null:'/api/media/'+p.id"
               alt=""
             />
             <div>
               <small
                 class="status"
                 :class="p.status"
-                x-text="p.status.replace('_',' ')"
+                x-text="(p.kind==='reel'?'Reel · ':'')+p.status.replace('_',' ')"
               ></small>
-              <b x-text="p.caption||'Untitled photo'"></b
+              <b
+                x-text="p.caption||(p.kind==='reel'?'Untitled Reel':'Untitled photo')"
+              ></b
               ><small
                 x-text="time(p.published_at||p.scheduled_at||p.created_at)"
               ></small>
               <p class="error" x-show="p.error" x-text="p.error"></p>
               <button
                 x-show="['draft','scheduled'].includes(p.status)"
+                :disabled="busy"
                 @click="edit(p)"
               >
                 Edit

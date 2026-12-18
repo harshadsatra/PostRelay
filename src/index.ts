@@ -1,3 +1,4 @@
+import uploads from "./uploads";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { imageSize } from "image-size";
@@ -46,10 +47,37 @@ app.get("/api/activity", async (c) =>
     ).results,
   ),
 );
+
+app.route("/api/uploads", uploads);
 app.get("/api/media/:id", async (c) => {
-  const file = await c.env.MEDIA.get(c.req.param("id"));
+  const id = c.req.param("id");
+  const head = await c.env.MEDIA.head(id);
+  if (!head) return c.notFound();
+  const headers = new Headers({
+    "Content-Type": head.httpMetadata?.contentType ?? "image/jpeg",
+    "Accept-Ranges": "bytes",
+  });
+  const range = c.req.header("range");
+  let start = 0,
+    end = head.size - 1;
+  if (range) {
+    const pair = /^bytes=(\d*)-(\d*)$/.exec(range);
+    start = pair?.[1]
+      ? Number(pair[1])
+      : Math.max(0, head.size - Number(pair?.[2]));
+    if (pair?.[1] && pair[2]) end = Math.min(end, Number(pair[2]));
+    if (!pair || start > end)
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": "bytes */" + head.size },
+      });
+    headers.set("Content-Range", `bytes ${start}-${end}/${head.size}`);
+  }
+  const length = end - start + 1;
+  headers.set("Content-Length", String(length));
+  const file = await c.env.MEDIA.get(id, { range: { offset: start, length } });
   return file
-    ? new Response(file.body, { headers: { "Content-Type": "image/jpeg" } })
+    ? new Response(file.body, { status: range ? 206 : 200, headers })
     : c.notFound();
 });
 app.use("/api/posts/*", bodyLimit({ maxSize: 9 * 1024 * 1024 }));
@@ -79,7 +107,8 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   const existing = c.req.param("id");
   if ((c.req.method === "PATCH") !== !!existing)
     return c.text("Invalid post route", 405);
-  const id = existing || crypto.randomUUID();
+  const upload = String(form.get("upload") ?? "");
+  const id = existing || upload || crypto.randomUUID();
   const db = c.env.DB;
   if (existing) {
     const row = await db
@@ -89,6 +118,15 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
       .bind(caption, scenario, status, due, id, String(form.get("revision")))
       .first();
     if (!row) return c.text("Post changed. Refresh and try again.", 409);
+  } else if (upload) {
+    const row = await db
+      .prepare(
+        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) SELECT id,'reel',?,?,?,?,? FROM uploads WHERE id=? AND state='ready' AND expires>unixepoch() RETURNING id",
+      )
+      .bind(caption, scenario, status, due, now(), upload)
+      .first();
+    if (!row)
+      return c.text("Upload expired or already saved. Check your posts.", 409);
   } else {
     const file = form.get("image");
     if (!(file instanceof File) || file.size > 8 * 1024 * 1024)

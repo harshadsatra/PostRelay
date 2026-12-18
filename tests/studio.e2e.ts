@@ -3,6 +3,14 @@ test("JPEG draft, edit, rejection, retry and lost response", async ({
   page,
 }) => {
   page.on("pageerror", (e) => console.error(e.message));
+  await page.route("**/api/posts", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const r = await route.fetch();
+    await route.fulfill({
+      response: r,
+      json: (await r.json()).filter((p) => p.kind === "image"),
+    });
+  });
   await page.goto("/");
   const photo = Buffer.from(
     await page.evaluate(() => {
