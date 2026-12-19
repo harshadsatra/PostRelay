@@ -36,6 +36,7 @@ export function saveCarousel(
     status: string;
     due: number | null;
     slides: Slide[];
+    targets: { account: string; copies: string };
   },
 ) {
   const { id, revision, caption, scenario, status, due, slides } = post;
@@ -57,16 +58,25 @@ export function saveCarousel(
       .first();
   return db
     .prepare(
-      `INSERT INTO posts(slides,id,caption,scenario,status,scheduled_at,created_at,kind)
- SELECT ?1,?2,?3,?4,?5,?6,unixepoch(),'carousel' WHERE ${available} RETURNING id`,
+      `INSERT INTO posts(slides,id,caption,scenario,status,scheduled_at,created_at,kind,account,destinations)
+ SELECT ?1,?2,?3,?4,?5,?6,unixepoch(),'carousel',?7,?8 WHERE ${available} RETURNING id`,
     )
-    .bind(data, id, caption, scenario, status, due)
+    .bind(
+      data,
+      id,
+      caption,
+      scenario,
+      status,
+      due,
+      post.targets.account,
+      post.targets.copies,
+    )
     .first();
 }
 
-export async function cleanupSlides(env: Env) {
+export async function cleanupMedia(env: Env) {
   const { results } = await env.DB.prepare(
-    "SELECT id FROM retired_media LIMIT 50",
+    "SELECT id FROM retired_media WHERE id NOT IN (SELECT id FROM active_media) LIMIT 50",
   ).all<{ id: string }>();
   if (!results.length) return;
   await env.MEDIA.delete(results.map((r) => r.id));

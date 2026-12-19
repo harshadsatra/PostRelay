@@ -51,9 +51,54 @@
           </button>
         </div>
         <span class="tag">Local mock</span
-        ><span class="account">@postrelay_demo</span>
+        ><select
+          aria-label="Active account"
+          class="profile-switch"
+          :disabled="busy||bulkBusy||!!pending||!!editing"
+          @change="switchAccount($event.target.value)"
+          :style="{'--profile':color(activeAccount)}"
+        >
+          <template x-for="a in accounts" :key="a.username"
+            ><option
+              :value="a.username"
+              :selected="activeAccount===a.username"
+              x-text="'@'+a.username"
+            ></option
+          ></template>
+        </select>
       </div>
     </header>
+    <div class="profiles" x-cloak>
+      <b
+        x-text="view==='calendar'?'Calendar':editing&&view==='studio'?'Editing for':'Post to'"
+      ></b>
+      <button
+        x-show="view==='calendar'"
+        :aria-pressed="!calendarFilter"
+        @click="calendarFilter=''"
+      >
+        All accounts
+      </button>
+      <template x-for="a in accounts" :key="a.username">
+        <button
+          :style="{'--profile':a.color}"
+          :aria-pressed="view==='calendar'?calendarFilter===a.username:recipients.includes(a.username)"
+          :disabled="view!=='calendar'&&(busy||bulkBusy||!!pending||view==='studio'&&!!editing)"
+          @click="if(view==='calendar')calendarFilter=a.username;else toggleAccount(a.username)"
+        >
+          <i></i><span x-text="'@'+a.username"></span>
+          <span
+            x-show="view!=='calendar'&&recipients.includes(a.username)"
+            aria-hidden="true"
+            >✓</span
+          >
+        </button>
+      </template>
+      <small
+        x-show="view!=='calendar'&&!editing"
+        x-text="recipients.length===1?'Select additional accounts to cross-post.':recipients.length+' accounts · Separate posts, same time'"
+      ></small>
+    </div>
     <main :class="{planning:view!=='studio'}">
       <template x-if="view==='bulk'">
         <section class="bulk" aria-label="Bulk scheduler">
@@ -64,7 +109,7 @@
               x-text="receipt?receipt.count+' scheduled · '+time(receipt.first)+' – '+time(receipt.last)+' IST':''"
             ></span>
             <button
-              @click="calendarStart=dateKey(receipt.first);view='calendar'"
+              @click="calendarFilter='';calendarStart=dateKey(receipt.first);view='calendar'"
             >
               View calendar
             </button>
@@ -284,6 +329,10 @@
                 </template>
               </div>
               <div class="batch-confirm" x-show="rows.length">
+                <small
+                  x-show="recipients.length>1"
+                  x-text="rows.length*recipients.length+' posts across '+recipients.length+' accounts'"
+                ></small>
                 <div>
                   <b
                     x-text="proposed.length?proposed.length+(proposed.length===1?' slot assigned':' slots assigned'):'Choose valid future slots'"
@@ -335,6 +384,7 @@
             <template x-for="p in drafts" :key="p.id">
               <button
                 class="draft-item"
+                :style="{'--profile':color(p.account)}"
                 :draggable="movable(p)"
                 :disabled="!movable(p)"
                 @dragstart="begin($event,p)"
@@ -383,6 +433,7 @@
                 <template x-for="p in day.events.slice(0,3)" :key="p.id">
                   <button
                     class="entry"
+                    :style="{'--profile':color(p.account)}"
                     :class="'state-'+p.status"
                     :data-post="p.id"
                     :draggable="movable(p)"
@@ -418,6 +469,7 @@
             <template x-for="p in agenda[selected]||[]" :key="p.id">
               <div
                 class="line"
+                :style="{'--profile':color(p.account)}"
                 :draggable="movable(p)"
                 @dragstart="begin($event,p)"
                 @dragend="end()"
@@ -621,7 +673,8 @@
                 @error="if(video)error='Cannot preview this video. Try H.264 MP4.'"
               ></video>
               <div x-show="story" class="story-profile">
-                <span>PR</span>postrelay_demo
+                <span x-text="activeAccount.slice(0,2).toUpperCase()"></span
+                ><b x-text="activeAccount"></b>
               </div>
             </div>
             <div class="heading">
@@ -744,6 +797,10 @@
               Pause upload
             </button>
           </div>
+          <small
+            x-show="recipients.length>1"
+            x-text="recipients.map(a=>'@'+a).join(' · ')"
+          ></small>
           <div class="actions">
             <button
               type="button"
@@ -763,10 +820,10 @@
       </section>
       <section x-show="view==='studio'">
         <div class="heading">
-          <h2>Posts <span x-text="posts.length"></span></h2>
+          <h2>Posts <span x-text="activePosts.length"></span></h2>
           <small>India time (IST)</small>
         </div>
-        <p>Publishing is simulated. Nothing goes to Instagram.</p>
+        <p><span x-text="'@'+activeAccount"></span> · Simulated posts only</p>
         <nav>
           <template
             x-for="t in ['All','Draft','Scheduled','Published','Issues']"
@@ -779,10 +836,10 @@
         </nav>
         <div class="empty" x-show="!filtered.length">
           <b
-            x-text="posts.length?'No matching posts':'Your queue is empty'"
+            x-text="activePosts.length?'No matching posts':'Your queue is empty'"
           ></b>
           <p
-            x-text="posts.length?'Choose another filter.':'Add a photo or video to create your first post.'"
+            x-text="activePosts.length?'Choose another filter.':'Add a photo or video to create your first post.'"
           ></p>
         </div>
         <template x-for="p in filtered" :key="p.id">
@@ -828,12 +885,12 @@
                 controls
                 playsinline
                 preload="metadata"
-                :src="'/api/media/'+p.id"
+                :src="'/api/media/'+(p.media_key||p.id)"
               ></video
             ></template>
             <img
               x-show="['image','story_image'].includes(p.kind)&&(p.status!=='published'||p.delete_after)"
-              :src="!['image','story_image'].includes(p.kind)||p.status==='published'&&!p.delete_after?null:'/api/media/'+p.id"
+              :src="!['image','story_image'].includes(p.kind)||p.status==='published'&&!p.delete_after?null:'/api/media/'+(p.media_key||p.id)"
               alt=""
             />
             <div>

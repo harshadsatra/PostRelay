@@ -1,5 +1,6 @@
+import { accounts, destinations } from "./accounts";
 import bulk from "./bulk";
-import { parseSlides, saveCarousel, cleanupSlides } from "./carousel";
+import { parseSlides, saveCarousel, cleanupMedia } from "./carousel";
 import uploads from "./uploads";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -30,7 +31,9 @@ app.use("*", async (c, next) => {
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
 });
-app.get("/api/me", (c) => c.json({ username: "postrelay_demo", mode: "mock" }));
+app.get("/api/me", (c) =>
+  c.json({ username: accounts[0].username, mode: "mock", accounts }),
+);
 app.get("/api/posts", async (c) =>
   c.json(
     (
@@ -142,6 +145,14 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   const existing = c.req.param("id");
   if ((c.req.method === "PATCH") !== !!existing)
     return c.text("Invalid post route", 405);
+  const targets = destinations(
+    form.has("account") ? form.getAll("account") : undefined,
+  );
+  if (!targets || (existing && form.has("account")))
+    return c.text(
+      "Choose valid accounts when creating a post. Existing posts stay on their account.",
+      400,
+    );
   const upload = String(form.get("upload") ?? "");
   const story = form.get("format") === "story";
   if (form.has("format") && !story) return c.text("Unknown post format", 400);
@@ -168,13 +179,14 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
       status,
       due,
       slides,
+      targets,
     });
     if (!row)
       return c.text(
         "Post changed or a slide expired. Reload and select the media again.",
         409,
       );
-    if (existing) c.executionCtx.waitUntil(cleanupSlides(c.env));
+    if (existing) c.executionCtx.waitUntil(cleanupMedia(c.env));
   } else if (existing) {
     const row = await db
       .prepare(
@@ -194,7 +206,7 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
   } else if (upload) {
     const row = await db
       .prepare(
-        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) SELECT id,?,?,?,?,?,? FROM uploads WHERE mime!='image/jpeg' AND id=? AND state='ready' AND expires>unixepoch() RETURNING id",
+        "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at,account,destinations) SELECT id,?,?,?,?,?,?,?,? FROM uploads WHERE mime!='image/jpeg' AND id=? AND state='ready' AND expires>unixepoch() RETURNING id",
       )
       .bind(
         story ? "story_video" : "reel",
@@ -203,6 +215,8 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
         status,
         due,
         now(),
+        targets.account,
+        targets.copies,
         upload,
       )
       .first();
@@ -218,7 +232,7 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
     try {
       await db
         .prepare(
-          "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at) VALUES(?,?,?,?,?,?,?)",
+          "INSERT INTO posts(id,kind,caption,scenario,status,scheduled_at,created_at,account,destinations) VALUES(?,?,?,?,?,?,?,?,?)",
         )
         .bind(
           id,
@@ -228,6 +242,8 @@ app.on(["POST", "PATCH"], ["/api/posts", "/api/posts/:id"], async (c) => {
           status,
           due,
           now(),
+          targets.account,
+          targets.copies,
         )
         .run();
     } catch (e) {
@@ -283,8 +299,7 @@ app.delete("/api/posts/:id", async (c) => {
     .bind(c.req.param("id"), c.req.query("revision") ?? "")
     .first<Job>();
   if (!row) return c.text("Post changed", 409);
-  await c.env.MEDIA.delete(row.id);
-  c.executionCtx.waitUntil(cleanupSlides(c.env));
+  await cleanupMedia(c.env);
   return c.json(row);
 });
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));

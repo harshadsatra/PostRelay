@@ -34,7 +34,7 @@ test("JPEG draft, edit, rejection, retry and lost response", async ({
   await expect(page.locator("article")).toContainText("Test draft");
   await page.reload();
   await click("Edit");
-  await page.locator("select").selectOption("reject");
+  await page.getByLabel("Mock response").selectOption("reject");
   await click("Publish post");
   await expect(page.locator("article")).toContainText("rejected", {
     timeout: 12000,
@@ -42,7 +42,7 @@ test("JPEG draft, edit, rejection, retry and lost response", async ({
   await click("Retry");
   await expect(page.locator(".published")).toHaveCount(1, { timeout: 12000 });
   await add();
-  await page.locator("select").selectOption("timeout");
+  await page.getByLabel("Mock response").selectOption("timeout");
   await click("Publish post");
   await expect(page.locator(".needs_review")).toHaveCount(1, {
     timeout: 12000,

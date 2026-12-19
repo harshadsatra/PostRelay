@@ -223,3 +223,129 @@ test("custom times, order and retry after a lost response", async ({
     ),
   );
 });
+test("cross-posting, account history, independent schedules and shared uploads", async ({
+  page,
+  request,
+  baseURL,
+}, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => {
+    if (!errors.length) console.log(e.message);
+    errors.push(e.message);
+  });
+  await page.goto("/");
+  const headers = { Origin: baseURL! };
+  const data = Buffer.from(
+    await page.evaluate(() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 300;
+      return c.toDataURL("image/jpeg").split(",")[1];
+    }),
+    "base64",
+  );
+  const file = { name: "shared.jpg", mimeType: "image/jpeg", buffer: data };
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const switcher = page.getByLabel("Active account");
+  await switcher.selectOption("studio_daily");
+  await click("@weekend_notes");
+  await page.locator("[type=file]").setInputFiles(file);
+  await page.locator("textarea").fill("Shared test");
+  await click("Schedule");
+  const day = new Date(Date.now() + 50 * 86400000).toISOString().slice(0, 10);
+  const due = Date.parse(day + "T09:00:00+05:30") / 1000;
+  await page.locator("[type=datetime-local]").fill(day + "T09:00");
+  await page.screenshot({ path: info.outputPath("studio.png") });
+  await click("Schedule post");
+  await expect(page.locator("article")).toHaveCount(1);
+  const get = async () =>
+    (await (await request.get("/api/posts")).json()).filter(
+      (p) => p.caption === "Shared test",
+    );
+  const copies = await get();
+  expect(copies.map((p) => p.account).sort()).toEqual([
+    "studio_daily",
+    "weekend_notes",
+  ]);
+  const source = copies.find((p) => p.account === "studio_daily");
+  const copy = copies.find((p) => p.account === "weekend_notes");
+  expect(copy.media_key).toBe(source.id);
+  await page.reload();
+  await expect(switcher).toHaveValue("studio_daily");
+  await click("Calendar");
+  await click("Next month");
+  if ((await page.locator('[data-date="' + day + '"]').count()) === 0)
+    await click("Next month");
+  const cell = page.locator('[data-date="' + day + '"]');
+  await expect(cell.locator(".entry")).toHaveCount(2);
+  await click("@weekend_notes");
+  await expect(cell.locator(".entry")).toHaveCount(1);
+  await cell.locator(".entry").click();
+  await page.locator("dialog input").fill(day + "T12:00");
+  await click("Save time");
+  await expect(cell.locator(".entry")).toContainText("12:00");
+  await click("All accounts");
+  await expect(cell.locator(".entry")).toHaveCount(2);
+  await page.screenshot({
+    path: info.outputPath("combined.png"),
+    fullPage: true,
+  });
+  await click("Studio");
+  page.once("dialog", (d) => d.accept());
+  await click("Delete");
+  await expect(page.locator("article")).toHaveCount(0);
+  await switcher.selectOption("weekend_notes");
+  await expect(page.locator("article")).toContainText("Shared test");
+  expect((await request.get("/api/media/" + source.id)).ok()).toBeTruthy();
+  await click("Edit");
+  await click("Publish now");
+  await click("Publish post");
+  await expect(page.locator("article")).toContainText("published", {
+    timeout: 15000,
+  });
+  expect((await get())[0].account).toBe("weekend_notes");
+  const stage = async () => ({
+    id: (await (await request.post("/api/photos", { headers, data })).json())
+      .id,
+    video: false,
+  });
+  const rows = [
+    {
+      kind: "carousel",
+      caption: "Cross carousel",
+      due,
+      media: [await stage(), await stage()],
+    },
+  ];
+  const send = (accounts: string[]) =>
+    request.post("/api/bulk", {
+      headers,
+      data: { id: randomUUID(), accounts, rows, scenario: "success" },
+    });
+  expect((await send(["invalid"])).status()).toBe(400);
+  expect((await send(["studio_daily", "studio_daily"])).status()).toBe(400);
+  expect((await send(["studio_daily", "weekend_notes"])).status()).toBe(200);
+  // The third account is free at the same time. A shared batch must still
+  // fail if any selected profile already occupies that slot.
+  rows[0].media = [await stage(), await stage()];
+  expect((await send(["postrelay_demo", "studio_daily"])).status()).toBe(409);
+  rows[0].caption = "Independent slot";
+  expect((await send(["postrelay_demo"])).status()).toBe(200);
+  const album = (await (await request.get("/api/posts")).json()).filter(
+    (p) => p.caption === "Cross carousel",
+  );
+  expect(album).toHaveLength(2);
+  await request.delete("/api/posts/" + album[0].id + "?revision=0", {
+    headers,
+  });
+  expect(
+    (await request.get("/api/media/" + album[0].slides[0].id)).ok(),
+  ).toBeTruthy();
+  await request.delete("/api/posts/" + album[1].id + "?revision=0", {
+    headers,
+  });
+  expect(
+    (await request.get("/api/media/" + album[0].slides[0].id)).status(),
+  ).toBe(404);
+  expect(errors).toEqual([]);
+});

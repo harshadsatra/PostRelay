@@ -1,3 +1,4 @@
+import { destinations } from "./accounts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { parseSlides } from "./carousel";
@@ -54,7 +55,7 @@ export function validRows(rows: Row[]) {
 const bulk = new Hono<{ Bindings: Env }>();
 bulk.post("/", bodyLimit({ maxSize: 600000 }), async (c) => {
   const body = await c.req
-    .json<{ id: string; scenario: string; rows: Row[] }>()
+    .json<{ id: string; scenario: string; rows: Row[]; accounts?: string[] }>()
     .catch(() => null);
   if (
     !body ||
@@ -67,13 +68,17 @@ bulk.post("/", bodyLimit({ maxSize: 600000 }), async (c) => {
       "Check post types, media and ordered times for up to 50 posts.",
       400,
     );
-  const { id, scenario, rows } = body;
+  const { id, scenario, rows, accounts } = body;
+  const targets = destinations(accounts);
+  if (!targets) return c.text("Choose valid accounts.", 400);
   const digest = btoa(
     String.fromCharCode(
       ...new Uint8Array(
         await crypto.subtle.digest(
           "SHA-256",
-          new TextEncoder().encode(JSON.stringify({ scenario, rows })),
+          new TextEncoder().encode(
+            JSON.stringify({ scenario, rows, accounts }),
+          ),
         ),
       ),
     ),
@@ -101,15 +106,22 @@ bulk.post("/", bodyLimit({ maxSize: 600000 }), async (c) => {
         .bind(id, digest),
       db
         .prepare(
-          `INSERT INTO posts(id,kind,caption,status,scenario,created_at,scheduled_at,slides,batch_id)
+          `INSERT INTO posts(id,kind,caption,status,scenario,created_at,scheduled_at,slides,batch_id,account,destinations)
  SELECT value->>'id',value->>'kind',value->>'caption','scheduled',?,unixepoch(),
- value->>'due',value->'slides',? FROM json_each(?)`,
+ value->>'due',value->'slides',?,?,? FROM json_each(?)`,
         )
-        .bind(scenario, id, JSON.stringify(posts)),
+        .bind(
+          scenario,
+          id,
+          targets.account,
+          targets.copies,
+          JSON.stringify(posts),
+        ),
     ]);
   } catch (error) {
     const saved = await receipt();
-    if (saved === digest) return c.json({ id, count: rows.length });
+    if (saved === digest)
+      return c.json({ id, count: rows.length * targets.count });
     if (saved) return c.text("Batch already saved. Check the calendar.", 409);
     if (String(error).includes("bulk_slot_taken"))
       return c.text(
@@ -123,6 +135,6 @@ bulk.post("/", bodyLimit({ maxSize: 600000 }), async (c) => {
       );
     throw error;
   }
-  return c.json({ id, count: rows.length });
+  return c.json({ id, count: rows.length * targets.count });
 });
 export default bulk;

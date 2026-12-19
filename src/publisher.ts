@@ -1,4 +1,4 @@
-import { cleanupSlides, parseSlides } from "./carousel";
+import { cleanupMedia, parseSlides } from "./carousel";
 import { discard } from "./uploads";
 export type Job = { id: string; revision: number };
 export type Env = {
@@ -46,7 +46,7 @@ export async function sweep(env: Env) {
     )
     .bind(now())
     .run();
-  await cleanupSlides(env);
+
   const stale = await db
     .prepare("SELECT id FROM uploads WHERE expires<=unixepoch() LIMIT 5")
     .all<{ id: string }>();
@@ -59,19 +59,13 @@ export async function sweep(env: Env) {
     .all<Job>();
   if (due.results.length)
     await env.JOBS.sendBatch(due.results.map((body) => ({ body })));
-  const expired = await db
+  await db
     .prepare(
-      "SELECT id,slides FROM posts WHERE status='published' AND delete_after<=? LIMIT 10",
+      "UPDATE posts SET delete_after=NULL WHERE id IN (SELECT id FROM posts WHERE status='published' AND delete_after<=? LIMIT 10)",
     )
     .bind(now())
-    .all<{ id: string; slides: string }>();
-  for (const { id, slides } of expired.results) {
-    await env.MEDIA.delete(parseSlides(slides)?.map((s) => s.id) ?? [id]);
-    await db
-      .prepare("UPDATE posts SET delete_after=NULL WHERE id=?")
-      .bind(id)
-      .run();
-  }
+    .run();
+  await cleanupMedia(env);
 }
 export async function publish(env: Env, { id, revision }: Job) {
   const processing = await env.DB.prepare(
@@ -97,7 +91,7 @@ export async function publish(env: Env, { id, revision }: Job) {
        (status='scheduled' AND kind IN ('image','story_image') AND scheduled_at<=?)
        OR (status='processing' AND poll_at<=unixepoch())
      )
-     RETURNING scenario,attempts,slides,kind`,
+     RETURNING scenario,attempts,slides,kind,media_key`,
   )
     .bind(now() + 120, id, revision, now())
     .first<{
@@ -105,11 +99,12 @@ export async function publish(env: Env, { id, revision }: Job) {
       attempts: number;
       slides: string;
       kind: string;
+      media_key: string | null;
     }>();
   if (!post) return;
   const slides = parseSlides(post.slides);
   if (post.kind === "carousel" && !slides) throw Error("Invalid carousel data");
-  const keys = slides?.map((s) => s.id) ?? [id];
+  const keys = slides?.map((s) => s.id) ?? [post.media_key ?? id];
   let missing = "";
   for (const [i, key] of keys.entries()) {
     if (!(await env.MEDIA.head(key))) {

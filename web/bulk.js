@@ -193,6 +193,7 @@ function bulkStudio() {
           this.pending = {
             id: this.batchId,
             scenario: this.batchScenario,
+            accounts: [...this.recipients],
             rows,
           };
         }
@@ -222,6 +223,7 @@ function bulkStudio() {
         for (const item of this.rows.flatMap((r) => r.media))
           releaseMedia(item, false);
         this.rows = [];
+        this.bulkExtra = [];
         this.pending = null;
         this.batchId = crypto.randomUUID();
         this.batchProgress = "";

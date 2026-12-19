@@ -37,12 +37,17 @@ function planner() {
       d.setUTCMonth(d.getUTCMonth() + step);
       this.selected = d.toISOString().slice(0, 10);
     },
+    get calendarPosts() {
+      return this.calendarFilter
+        ? this.posts.filter((p) => p.account === this.calendarFilter)
+        : this.posts;
+    },
     get drafts() {
-      return this.posts.filter((p) => p.status === "draft");
+      return this.calendarPosts.filter((p) => p.status === "draft");
     },
     get agenda() {
       const groups = {};
-      for (const p of this.posts) {
+      for (const p of this.calendarPosts) {
         const at = p.published_at || p.scheduled_at;
         if (!at || p.status === "draft") continue;
         const key = dateKey(at);
@@ -71,7 +76,12 @@ function planner() {
       });
     },
     title(p) {
-      return formats[p.kind] + (p.caption ? " · " + p.caption : "");
+      return (
+        formats[p.kind] +
+        " · @" +
+        p.account +
+        (p.caption ? " · " + p.caption : "")
+      );
     },
     hour(p) {
       return istStamp(p.at).slice(11, 16);
@@ -154,7 +164,12 @@ function planner() {
         );
         this.selected = dateKey(due);
         this.notice =
-          formats[p.kind] + " scheduled for " + this.time(due) + " IST.";
+          formats[p.kind] +
+          " for @" +
+          p.account +
+          " scheduled for " +
+          this.time(due) +
+          " IST.";
         if (p.scheduled_at > Date.now() / 1000)
           this.previous = { post: { ...p, ...result }, due: p.scheduled_at };
         this.$refs.timeDialog.close();

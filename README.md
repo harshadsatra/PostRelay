@@ -23,6 +23,14 @@ Choose a mock response before publishing.
 
 Use /api/activity for the last 100 state changes. No live integration exists. Keep this development server on loopback. Anyone with local access may read its data. Use test images only.
 
+## Mock accounts
+
+One local owner manages three simulated Instagram profiles. The account menu switches Studio history and the default posting profile. It remembers the choice in this browser. Existing posts and activity belong to @postrelay_demo. The other profiles are @studio_daily and @weekend_notes. No real accounts or credentials are connected.
+
+In Studio or Bulk, select additional handles under Post to. The active account is always included. Switching the active profile clears additional selections. Each account gets an independent post with the same initial time and shared media. Edit, retry, reschedule or delete each copy independently. A file stays available while any copy needs it.
+
+Calendar shows all accounts together with a color per handle. Select a handle to filter, or All accounts to combine them again. Bulk chooses times free across all selected profiles. A slot occupied only on an unselected profile remains available.
+
 ## Bulk uploads
 
 Open Bulk and choose a start date, weekdays and up to 12 daily times. The initial schedule uses 09:00, 13:00 and 18:00 IST every day. Past times, duplicate times and minutes already occupied by a scheduled, processing or published post are skipped. This applies to bulk assignments. Individual manual scheduling is unchanged.

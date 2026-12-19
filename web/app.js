@@ -7,6 +7,37 @@ document.addEventListener("alpine:init", () =>
   Alpine.data("studio", () => ({
     ...carouselComposer(),
     ...bulkStudio(),
+    accounts: [],
+    activeAccount: "postrelay_demo",
+    extra: [],
+    bulkExtra: [],
+    calendarFilter: "",
+    get activePosts() {
+      return this.posts.filter((p) => p.account === this.activeAccount);
+    },
+    get recipients() {
+      return [
+        this.activeAccount,
+        ...(this.view === "bulk" ? this.bulkExtra : this.extra),
+      ];
+    },
+    color(name) {
+      return this.accounts.find((a) => a.username === name)?.color || "#2354cf";
+    },
+    switchAccount(name) {
+      this.activeAccount = name;
+      this.extra = [];
+      this.bulkExtra = [];
+      this.filter = "All";
+      localStorage.setItem("postrelay:active", name);
+    },
+    toggleAccount(name) {
+      if (name === this.activeAccount) return;
+      const key = this.view === "bulk" ? "bulkExtra" : "extra";
+      this[key] = this[key].includes(name)
+        ? this[key].filter((a) => a !== name)
+        : [...this[key], name];
+    },
     get proposed() {
       if (this.frozen.length) return this.frozen;
       if (this.pending) return this.pending.rows.map((r) => r.due);
@@ -15,7 +46,11 @@ document.addEventListener("alpine:init", () =>
         this.weekdays,
         this.times,
         this.rows.length,
-        this.posts,
+        this.posts.filter(
+          (p) =>
+            this.bulkExtra.includes(p.account) ||
+            p.account === this.activeAccount,
+        ),
         this.clock,
       );
     },
@@ -117,7 +152,15 @@ document.addEventListener("alpine:init", () =>
     busy: false,
     error: "",
     filter: "All",
-    init() {
+    async init() {
+      try {
+        this.accounts = (await (await fetch("/api/me")).json()).accounts;
+        const saved = localStorage.getItem("postrelay:active");
+        if (this.accounts.some((a) => a.username === saved))
+          this.activeAccount = saved;
+      } catch {
+        this.error = "Could not load mock accounts. Refresh to retry.";
+      }
       this.load();
       setInterval(() => this.load(), 4000);
     },
@@ -132,7 +175,7 @@ document.addEventListener("alpine:init", () =>
       }
     },
     get filtered() {
-      return this.posts.filter(
+      return this.activePosts.filter(
         (p) =>
           this.filter === "All" ||
           (this.filter === "Issues"
@@ -160,6 +203,7 @@ document.addEventListener("alpine:init", () =>
     },
     reset() {
       this.story = false;
+      this.extra = [];
       this.clearSlides();
       this.clearMedia();
       this.$refs.form.reset();
@@ -185,7 +229,7 @@ document.addEventListener("alpine:init", () =>
       this.story = p.kind.startsWith("story_");
       this.video = p.kind === "reel" || p.kind === "story_video";
       this.caption = p.caption;
-      this.preview = this.carousel ? "" : "/api/media/" + p.id;
+      this.preview = this.carousel ? "" : "/api/media/" + (p.media_key || p.id);
       this.scenario = p.scenario;
       this.later = !!p.scheduled_at;
       if (this.later) this.date = istStamp(p.scheduled_at).slice(0, 16);
@@ -199,6 +243,8 @@ document.addEventListener("alpine:init", () =>
         if (!this.carousel && !this.file && !this.editing)
           throw Error("Add a photo or video first.");
         const form = new FormData();
+        if (!this.editing)
+          for (const name of this.recipients) form.append("account", name);
         if (this.story) form.set("format", "story");
         else form.set("caption", this.caption);
         form.set("scenario", this.scenario);
